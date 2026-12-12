@@ -172,29 +172,44 @@ function normalizeBinaryStatus(val: unknown): unknown {
   return val.trim();
 }
 
-export const clarificationQuestionSchema = z.object({
-  id: z.string().trim().min(1),
-  category: z.enum(QUESTION_CATEGORIES),
-  title: z.string().trim().min(1),
-  whyItMatters: z.string().trim().min(1),
-  priority: z.enum(PRIORITY_LEVELS),
-  required: z.boolean(),
-  answerType: z.enum(QUESTION_ANSWER_TYPES),
-  options: z
-    .array(
-      z.object({
-        id: z.string().trim().min(1),
-        label: z.string().trim().min(1),
-        value: z.string().trim().min(1),
-        description: optionalCleanString,
-      }),
-    )
-    .nullish()
-    .transform((val) => (val && val.length > 0 ? val : undefined)),
-  allowCustomAnswer: z.boolean().nullish().transform((v) => v ?? undefined),
-  placeholder: optionalCleanString,
-  sourceTag: z.string().trim().min(1),
-});
+export const clarificationQuestionSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    category: z.enum(QUESTION_CATEGORIES),
+    title: z.string().trim().min(1),
+    whyItMatters: z.string().trim().min(1),
+    priority: z.enum(PRIORITY_LEVELS),
+    required: z.boolean(),
+    answerType: z.enum(QUESTION_ANSWER_TYPES),
+    options: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1),
+          label: z.string().trim().min(1),
+          value: z.string().trim().min(1),
+          description: optionalCleanString,
+        }),
+      )
+      .nullish()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+    allowCustomAnswer: z.boolean().nullish().transform((v) => v ?? undefined),
+    placeholder: optionalCleanString,
+    sourceTag: z.string().trim().min(1),
+  })
+  .superRefine((question, ctx) => {
+    const requiresOptions =
+      question.answerType === 'multiple_choice' ||
+      question.answerType === 'single_select' ||
+      question.answerType === 'multiple_select';
+
+    if (requiresOptions && (!question.options || question.options.length < 2)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['options'],
+        message: `Questions with answerType "${question.answerType}" must include at least 2 options.`,
+      });
+    }
+  });
 
 export const clarificationAnswerSchema = z.object({
   questionId: z.string().trim().min(1),

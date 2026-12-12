@@ -145,6 +145,7 @@ describe('BriefReady AI Backend', () => {
                 answerType: 'multiple_choice',
                 options: [
                   { id: 'opt-1', label: 'Email & Password', value: 'Email & Password' },
+                  { id: 'opt-2', label: 'Google OAuth', value: 'Google OAuth' },
                 ],
                 allowCustomAnswer: true,
                 sourceTag: 'Missing: Authentication',
@@ -291,5 +292,111 @@ describe('BriefReady AI Backend', () => {
   it('strips markdown fences from JSON responses cleanly', () => {
     const raw = '```json\n{"completenessScore": 82}\n```';
     expect(extractJsonString(raw)).toBe('{"completenessScore": 82}');
+  });
+
+  it('extracts valid clarification questions JSON wrapped in prose, markdown fences, and trailing commas', async () => {
+    const runner = createGeminiRunner({
+      isConfigured: true,
+      apiKey: 'test-key-not-used',
+      generateRawText: async () => `Here are your clarification questions:
+\`\`\`json
+{
+  "questions": [
+    {
+      "id": "q-auth",
+      "category": "Authentication & Security",
+      "title": "How should users sign in?",
+      "whyItMatters": "Defines auth architecture (e.g. {OAuth} or passwords).",
+      "priority": "High",
+      "required": true,
+      "answerType": "multiple_choice",
+      "options": [
+        { "id": "opt-1", "label": "Email & Password", "value": "Email & Password" },
+        { "id": "opt-2", "label": "Magic Link", "value": "Magic Link" },
+      ],
+      "allowCustomAnswer": true,
+      "sourceTag": "Missing: Authentication",
+    },
+  ]
+}
+\`\`\`
+Let me know if you need more detail.`,
+    });
+
+    const app = createApp(createAiService(runner));
+    const res = await request(app)
+      .post('/api/ai/questions')
+      .send({ brief: sampleBriefPayload, analysis: sampleAnalysisPayload });
+
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.mode).toBe('gemini');
+    expect(res.body.data.engineLabel).toBe('Gemini AI');
+    expect(res.body.data.questions).toHaveLength(1);
+    expect(res.body.data.questions[0].options).toHaveLength(2);
+  });
+
+  it('performs one controlled retry when Gemini returns malformed JSON and succeeds if repaired', async () => {
+    let calls = 0;
+    const runner = createGeminiRunner({
+      isConfigured: true,
+      apiKey: 'test-key-not-used',
+      generateRawText: async (prompt) => {
+        calls += 1;
+        if (calls === 1) {
+          return '{"questions": [{"id": "q-1", "title": "Broken JSON"';
+        }
+        expect(prompt).toContain('PREVIOUS INVALID RESPONSE');
+        return JSON.stringify({
+          questions: [
+            {
+              id: 'q-1',
+              category: 'Core Features',
+              title: 'Should customers support guest checkout?',
+              whyItMatters: 'Affects conversion and order lookup.',
+              priority: 'High',
+              required: true,
+              answerType: 'yes_no',
+              allowCustomAnswer: true,
+              sourceTag: 'Core Features',
+            },
+          ],
+        });
+      },
+    });
+
+    const app = createApp(createAiService(runner));
+    const res = await request(app)
+      .post('/api/ai/questions')
+      .send({ brief: sampleBriefPayload, analysis: sampleAnalysisPayload });
+
+    expect(calls).toBe(2);
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.data.questions[0].id).toBe('q-1');
+  });
+
+  it('stops after one controlled retry and returns useful 502 error if JSON remains invalid', async () => {
+    let calls = 0;
+    const runner = createGeminiRunner({
+      isConfigured: true,
+      apiKey: 'test-key-not-used',
+      generateRawText: async () => {
+        calls += 1;
+        return '{"questions": [broken';
+      },
+    });
+
+    const app = createApp(createAiService(runner));
+    const res = await request(app)
+      .post('/api/ai/questions')
+      .send({ brief: sampleBriefPayload, analysis: sampleAnalysisPayload });
+
+    expect(calls).toBe(2);
+    expect(res.status).toBe(502);
+    expect(res.body.ok).toBe(false);
+    expect(res.body.code).toBe('GEMINI_INVALID_RESPONSE');
+    expect(res.body.message).toContain('malformed JSON');
+    expect(res.body.message).not.toContain('test-key');
   });
 });

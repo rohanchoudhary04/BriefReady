@@ -105,16 +105,23 @@ OUTPUT JSON SHAPE:
 
 export function buildQuestionsPrompt(input: QuestionsRequestInput): string {
   return `You are a senior product manager generating targeted clarification questions for a client project brief.
-Use the project details and requirement analysis below to produce 5 to 10 high-value, non-redundant clarification questions in STRICT JSON ONLY.
+Use the project details and requirement analysis below to produce 5 to 10 high-value, non-redundant clarification questions.
 
-CRITICAL RULES:
+STRICT JSON FORMAT REQUIREMENTS:
+- Output MUST be a single valid RFC 8259 JSON object starting with { and ending with }.
+- Do NOT wrap the output in markdown code fences (\`\`\`json), and do NOT include prose before or after the JSON object.
+- Properly escape all internal double quotes (\\") and newlines (\\n) inside string values, and do NOT include trailing commas.
+- Keep text concise and focused so the JSON output completes cleanly.
+
+CONTENT & SCHEMA RULES:
 - Questions MUST be directly relevant to this specific project's category, features, missingInformation, unclearRequirements, and potentialRisks.
 - Do NOT generate irrelevant questions (e.g., do not ask about payment gateways for a non-commercial static site).
 - Allowed "category" values ONLY: "User & Audience", "Core Features", "Authentication & Security", "Integrations", "Design & Experience", "Performance & Deployment".
 - Allowed "answerType" values ONLY: "multiple_choice", "single_select", "multiple_select", "text", "yes_no".
 - Allowed "priority" values ONLY: "High", "Medium", "Low".
+- "required" and "allowCustomAnswer" MUST be JSON booleans (true or false).
 - Whenever answerType is "multiple_choice", "single_select", or "multiple_select", include 3-5 realistic "options" objects: { "id": "opt-1", "label": "...", "value": "..." }.
-- For "text" or "yes_no", omit "options".
+- For "text" or "yes_no", omit "options" entirely.
 
 PROJECT & ANALYSIS INPUT:
 ${JSON.stringify(
@@ -128,7 +135,7 @@ ${JSON.stringify(
   2,
 )}
 
-OUTPUT JSON SHAPE:
+REQUIRED OUTPUT JSON SHAPE:
 {
   "questions": [
     {

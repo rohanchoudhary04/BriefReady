@@ -9,7 +9,11 @@ export type AiErrorCode =
   | 'GEMINI_INVALID_RESPONSE'
   | 'GEMINI_UPSTREAM_ERROR';
 
-const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-latest'] as const;
+const FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-latest',
+] as const;
 
 export class AiServiceError extends Error {
   readonly code: AiErrorCode;
@@ -23,18 +27,223 @@ export class AiServiceError extends Error {
   }
 }
 
+/**
+ * Strips trailing commas outside string literals so minor LLM JSON formatting
+ * slips (such as trailing commas before `}` or `]`) can be parsed safely.
+ */
+function stripTrailingCommasOutsideStrings(input: string): string {
+  let result = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inString) {
+      result += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      result += ch;
+      continue;
+    }
+
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j] ?? '')) {
+        j += 1;
+      }
+      const next = input[j];
+      if (next === '}' || next === ']') {
+        continue;
+      }
+    }
+
+    result += ch;
+  }
+
+  return result;
+}
+
+/**
+ * Scans text for balanced top-level JSON objects (`{...}`) or arrays (`[...]`),
+ * respecting string literals and escape sequences so braces inside prose or
+ * string values do not break extraction.
+ */
+function extractBalancedJsonSegments(text: string): string[] {
+  const segments: string[] = [];
+  let startIndex = -1;
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      if (stack.length > 0) {
+        inString = true;
+      }
+      continue;
+    }
+
+    if (ch === '{' || ch === '[') {
+      if (stack.length === 0) {
+        startIndex = i;
+      }
+      stack.push(ch === '{' ? '}' : ']');
+      continue;
+    }
+
+    if (ch === '}' || ch === ']') {
+      if (stack.length === 0) continue;
+      const expected = stack[stack.length - 1];
+      if (ch === expected) {
+        stack.pop();
+        if (stack.length === 0 && startIndex !== -1) {
+          segments.push(text.slice(startIndex, i + 1).trim());
+          startIndex = -1;
+        }
+      } else {
+        stack.length = 0;
+        startIndex = -1;
+      }
+    }
+  }
+
+  return segments;
+}
+
+function collectJsonCandidates(rawText: string): string[] {
+  const cleaned = rawText.replace(/^\uFEFF/, '').trim();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  const pushCandidate = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    candidates.push(trimmed);
+  };
+
+  if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+    pushCandidate(cleaned);
+  }
+
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)\s*```/gi;
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fenceRegex.exec(cleaned)) !== null) {
+    const inner = fenceMatch[1];
+    if (inner) {
+      pushCandidate(inner);
+      for (const seg of extractBalancedJsonSegments(inner)) {
+        pushCandidate(seg);
+      }
+    }
+  }
+
+  for (const seg of extractBalancedJsonSegments(cleaned)) {
+    pushCandidate(seg);
+  }
+
+  if (candidates.length === 0) {
+    pushCandidate(cleaned);
+  }
+
+  return candidates;
+}
+
 export function extractJsonString(rawText: string): string {
-  const trimmed = rawText.trim();
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
+  const candidates = collectJsonCandidates(rawText);
+  for (const candidate of candidates) {
+    try {
+      JSON.parse(candidate);
+      return candidate;
+    } catch {
+      const noTrailing = stripTrailingCommasOutsideStrings(candidate);
+      try {
+        JSON.parse(noTrailing);
+        return noTrailing;
+      } catch {
+        // Continue checking remaining candidates
+      }
+    }
   }
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
+  return candidates[0] ?? rawText.trim();
+}
+
+export function parseJsonFromAiText(
+  rawText: string,
+): { ok: true; data: unknown } | { ok: false; error: string } {
+  const candidates = collectJsonCandidates(rawText);
+  let lastParseError = 'No JSON object found in model output.';
+
+  for (const candidate of candidates) {
+    try {
+      return { ok: true, data: JSON.parse(candidate) };
+    } catch (err) {
+      lastParseError =
+        err instanceof Error ? err.message : 'Invalid JSON syntax.';
+    }
+
+    const sanitized = stripTrailingCommasOutsideStrings(candidate);
+    if (sanitized !== candidate) {
+      try {
+        return { ok: true, data: JSON.parse(sanitized) };
+      } catch (err) {
+        lastParseError =
+          err instanceof Error ? err.message : 'Invalid JSON syntax.';
+      }
+    }
   }
-  return trimmed;
+
+  return { ok: false, error: lastParseError };
+}
+
+export function buildJsonRepairPrompt(
+  originalPrompt: string,
+  invalidResponse: string,
+  failureReason: string,
+): string {
+  const snippet = invalidResponse.trim().slice(0, 6000);
+  return `Your previous response could not be parsed or validated against the required JSON schema.
+
+FAILURE REASON:
+${failureReason}
+
+PREVIOUS INVALID RESPONSE:
+"""
+${snippet}
+"""
+
+Fix the previous response and output STRICTLY ONE valid RFC 8259 JSON object matching the exact schema requested below.
+RULES FOR REPAIR:
+- Return ONLY raw JSON starting with { and ending with }.
+- Do NOT include markdown code fences (\`\`\`json), explanations, apologies, or trailing commas.
+- Escape all double quotes and newlines inside string values properly.
+- Ensure every required field, enum value, boolean, and nested array matches the schema.
+
+ORIGINAL INSTRUCTIONS & SCHEMA:
+${originalPrompt}`;
 }
 
 export interface GeminiRunner {
@@ -47,6 +256,7 @@ export interface GeminiRunnerOptions {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
+  generateRawText?: (prompt: string, modelName: string) => Promise<string>;
 }
 
 function getErrorStatus(err: unknown): number | undefined {
@@ -57,11 +267,13 @@ function getErrorStatus(err: unknown): number | undefined {
   return undefined;
 }
 
-function isModelNotFoundError(err: unknown): boolean {
+function isRetryableModelFallbackError(err: unknown): boolean {
   const status = getErrorStatus(err);
-  if (status === 404) return true;
+  if (status === 404 || status === 500 || status === 503) return true;
   const msg = err instanceof Error ? err.message : '';
-  return /NOT_FOUND|no longer available/i.test(msg);
+  return /NOT_FOUND|no longer available|UNAVAILABLE|high demand|overloaded/i.test(
+    msg,
+  );
 }
 
 function isRateLimitError(err: unknown): boolean {
@@ -84,8 +296,9 @@ export function createGeminiRunner(options?: GeminiRunnerOptions): GeminiRunner 
       const apiKey = options?.apiKey ?? env.geminiApiKey;
       const primaryModel = options?.model ?? env.geminiModel;
       const timeoutMs = options?.timeoutMs ?? env.aiTimeoutMs;
+      const customGenerator = options?.generateRawText;
 
-      if (!isConfigured || !apiKey) {
+      if (!customGenerator && (!isConfigured || !apiKey)) {
         throw new AiServiceError(
           'GEMINI_NOT_CONFIGURED',
           'GEMINI_API_KEY is not configured on the backend server.',
@@ -93,109 +306,153 @@ export function createGeminiRunner(options?: GeminiRunnerOptions): GeminiRunner 
         );
       }
 
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = customGenerator ? null : new GoogleGenAI({ apiKey });
       const candidateModels = Array.from(
         new Set([primaryModel, ...FALLBACK_MODELS]),
       );
 
-      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          reject(
-            new AiServiceError(
-              'GEMINI_TIMEOUT',
-              `Gemini request timed out after ${timeoutMs}ms.`,
-              504,
-            ),
-          );
-        }, timeoutMs);
-      });
+      const requestRawText = async (targetPrompt: string): Promise<string> => {
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(
+              new AiServiceError(
+                'GEMINI_TIMEOUT',
+                `Gemini request timed out after ${timeoutMs}ms.`,
+                504,
+              ),
+            );
+          }, timeoutMs);
+        });
 
-      let rawText = '';
-      try {
-        let lastError: unknown;
-        for (let idx = 0; idx < candidateModels.length; idx += 1) {
-          const modelName = candidateModels[idx];
-          try {
-            const response = await Promise.race([
-              ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                config: {
-                  responseMimeType: 'application/json',
-                  temperature: 0.2,
-                },
-              }),
-              timeoutPromise,
-            ]);
-            resolvedModel = modelName;
-            rawText = response.text ?? '';
-            lastError = undefined;
-            break;
-          } catch (err) {
-            if (err instanceof AiServiceError) {
-              throw err;
-            }
-            lastError = err;
-            const hasMoreModels = idx < candidateModels.length - 1;
-            if (hasMoreModels && isModelNotFoundError(err)) {
-              continue;
-            }
-            if (isRateLimitError(err)) {
+        try {
+          let lastError: unknown;
+          for (let idx = 0; idx < candidateModels.length; idx += 1) {
+            const modelName = candidateModels[idx];
+            try {
+              const raw = await Promise.race([
+                customGenerator
+                  ? customGenerator(targetPrompt, modelName)
+                  : ai!.models
+                      .generateContent({
+                        model: modelName,
+                        contents: targetPrompt,
+                        config: {
+                          systemInstruction:
+                            'You are a strict JSON API. Return only valid RFC 8259 JSON matching the requested schema, with no markdown fences and no surrounding text.',
+                          responseMimeType: 'application/json',
+                          temperature: 0.2,
+                          maxOutputTokens: 4096,
+                        },
+                      })
+                      .then((response) => response.text ?? ''),
+                timeoutPromise,
+              ]);
+              resolvedModel = modelName;
+              return raw;
+            } catch (err) {
+              if (err instanceof AiServiceError) {
+                throw err;
+              }
+              lastError = err;
+              const hasMoreModels = idx < candidateModels.length - 1;
+              if (hasMoreModels && isRetryableModelFallbackError(err)) {
+                continue;
+              }
+              if (isRateLimitError(err)) {
+                throw new AiServiceError(
+                  'GEMINI_RATE_LIMITED',
+                  'Google Gemini rate limit reached. Falling back to demo engine.',
+                  429,
+                );
+              }
               throw new AiServiceError(
-                'GEMINI_RATE_LIMITED',
-                'Google Gemini rate limit reached. Falling back to demo engine.',
-                429,
+                'GEMINI_UPSTREAM_ERROR',
+                'Unable to reach Google Gemini API. Falling back to demo engine.',
+                503,
               );
             }
+          }
+
+          if (lastError && isRateLimitError(lastError)) {
             throw new AiServiceError(
-              'GEMINI_UPSTREAM_ERROR',
-              'Unable to reach Google Gemini API. Falling back to demo engine.',
-              503,
+              'GEMINI_RATE_LIMITED',
+              'Google Gemini rate limit reached. Falling back to demo engine.',
+              429,
             );
           }
-        }
 
-        if (lastError) {
           throw new AiServiceError(
             'GEMINI_UPSTREAM_ERROR',
             'Unable to reach Google Gemini API. Falling back to demo engine.',
             503,
           );
+        } finally {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
         }
-      } finally {
-        if (timeoutHandle) clearTimeout(timeoutHandle);
+      };
+
+      const validateRawOutput = (
+        rawText: string,
+      ):
+        | { ok: true; data: T }
+        | { ok: false; kind: 'empty' | 'json' | 'schema'; message: string } => {
+        if (!rawText.trim()) {
+          return {
+            ok: false,
+            kind: 'empty',
+            message: 'Gemini returned an empty response.',
+          };
+        }
+
+        const parsed = parseJsonFromAiText(rawText);
+        if (!parsed.ok) {
+          return {
+            ok: false,
+            kind: 'json',
+            message: `Gemini returned malformed JSON that failed parsing (${parsed.error}).`,
+          };
+        }
+
+        const validated = schema.safeParse(parsed.data);
+        if (!validated.success) {
+          const issueSummary = validated.error.issues
+            .slice(0, 3)
+            .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
+            .join('; ');
+          return {
+            ok: false,
+            kind: 'schema',
+            message: `Gemini JSON did not match the expected BriefReady schema (${issueSummary}).`,
+          };
+        }
+
+        return { ok: true, data: validated.data };
+      };
+
+      const firstRawText = await requestRawText(prompt);
+      const firstResult = validateRawOutput(firstRawText);
+      if (firstResult.ok) {
+        return firstResult.data;
       }
 
-      if (!rawText.trim()) {
-        throw new AiServiceError(
-          'GEMINI_INVALID_RESPONSE',
-          'Gemini returned an empty response.',
-          502,
-        );
+      // Single controlled retry when Gemini returns empty, malformed JSON, or schema-invalid JSON
+      const repairPrompt = buildJsonRepairPrompt(
+        prompt,
+        firstRawText,
+        firstResult.message,
+      );
+      const retryRawText = await requestRawText(repairPrompt);
+      const retryResult = validateRawOutput(retryRawText);
+      if (retryResult.ok) {
+        return retryResult.data;
       }
 
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(extractJsonString(rawText));
-      } catch {
-        throw new AiServiceError(
-          'GEMINI_INVALID_RESPONSE',
-          'Gemini returned malformed JSON that failed parsing.',
-          502,
-        );
-      }
-
-      const validated = schema.safeParse(parsedJson);
-      if (!validated.success) {
-        throw new AiServiceError(
-          'GEMINI_INVALID_RESPONSE',
-          'Gemini response did not match the expected BriefReady schema.',
-          502,
-        );
-      }
-
-      return validated.data;
+      throw new AiServiceError(
+        'GEMINI_INVALID_RESPONSE',
+        retryResult.message,
+        502,
+      );
     },
   };
 }

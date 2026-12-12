@@ -3,7 +3,7 @@ import { createClarificationSession } from './clarificationQuestionEngine';
 import { calculateWeightedCompleteness } from './completenessScoringService';
 import { extractClientMessageRuleBased } from './messageExtractionEngine';
 import { analyzeProjectBrief } from './requirementAnalysisEngine';
-import { resolveApiUrl } from '@/lib/apiConfig';
+import { API_BASE_ORIGIN, resolveApiUrl } from '@/lib/apiConfig';
 import type {
   AiExecutionMode,
   AnalyzedProjectRecord,
@@ -66,6 +66,11 @@ async function postAiJson<TResponse>(
       | null;
 
     if (!response.ok || !json || json.ok !== true) {
+      if (response.status === 405 && !API_BASE_ORIGIN) {
+        throw new Error(
+          'Frontend VITE_API_URL is missing in this build, so POST hit the static host (HTTP 405).',
+        );
+      }
       const msg =
         (json && 'message' in json && typeof json.message === 'string'
           ? json.message
@@ -96,7 +101,7 @@ async function postAiJson<TResponse>(
 
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3000);
+  const timer = window.setTimeout(() => controller.abort(), 8000);
 
   try {
     const response = await fetch(resolveApiUrl('/api/health'), {

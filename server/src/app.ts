@@ -10,8 +10,32 @@ import type { createAiService } from './services/aiService.js';
 function parseAllowedOrigins(rawOrigin: string): string[] {
   return rawOrigin
     .split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .map((origin) =>
+      origin
+        .trim()
+        .replace(/^['"]|['"]$/g, '')
+        .trim()
+        .replace(/\/+$/, ''),
+    )
     .filter(Boolean);
+}
+
+function isOriginAllowed(origin: string, allowedPatterns: string[]): boolean {
+  const normalized = origin.trim().replace(/\/+$/, '');
+  for (const pattern of allowedPatterns) {
+    if (pattern === '*' || pattern === normalized) {
+      return true;
+    }
+    if (pattern.includes('*')) {
+      const escaped = pattern
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\\\*/g, '[^/]+');
+      if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function createApp(customAiService?: ReturnType<typeof createAiService>) {
@@ -22,7 +46,11 @@ export function createApp(customAiService?: ReturnType<typeof createAiService>) 
 
   const allowedOrigins = parseAllowedOrigins(env.clientOrigin);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(
     cors({
       origin(origin, callback) {
@@ -30,14 +58,14 @@ export function createApp(customAiService?: ReturnType<typeof createAiService>) 
           callback(null, true);
           return;
         }
-        const normalized = origin.trim().replace(/\/+$/, '');
-        if (allowedOrigins.includes('*') || allowedOrigins.includes(normalized)) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           callback(null, true);
           return;
         }
         callback(new Error('Origin not allowed by CORS'));
       },
       methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
   app.use(express.json({ limit: '150kb' }));

@@ -1,0 +1,46 @@
+:root {
+  /* Core Palette */
+  --color-primary-hex: #635bff;
+  --color-primary-hover-hex: #5145e5;
+  --color-bg-hex: #f8fafc;
+  --color-surface-hex: #ffffff;
+  --color-text-main-hex: #172033;
+  --color-text-secondary-hex: #64748b;
+  --color-border-hex: #e2e8f0;
+  --color-success-hex: #16a34a;
+  --color-warning-hex: #f59e0b;
+  --color-danger-hex: #dc2626;
+
+  /* Semantic Surface & Canvas */
+  --bg-canvas: var(--color-bg-hex);
+  --bg-surface: var(--color-surface-hex);
+  --bg-surface-muted: #f1f5f9;
+  --bg-sidebar: #172033;
+  --bg-sidebar-hover: #222d44;
+  --bg-sidebar-border: #27344f;
+
+  /* Text */
+  --text-primary: var(--color-text-main-hex);
+  --text-secondary: var(--color-text-secondary-hex);
+  --text-muted: #94a3b8;
+  --text-on-dark: #f8fafc;
+  --text-on-dark-muted: #94a3b8;
+
+  /* Accents */
+  --brand-primary: var(--color-primary-hex);
+  --brand-primary-hover: var(--color-primary-hover-hex);
+  --brand-primary-soft: #eef2ff;
+
+  /* Borders & Shadows */
+  --border-subtle: var(--color-border-hex);
+  --border-strong: #cbd5e1;
+  --shadow-xs: 0 1px 2px 0 rgb(23 32 51 / 0.04);
+  --shadow-card: 0 1px 3px 0 rgb(23 32 51 / 0.05), 0 1px 2px -1px rgb(23 32 51 / 0.03);
+  --shadow-elevated: 0 12px 28px -6px rgb(23 32 51 / 0.12), 0 4px 10px -4px rgb(23 32 51 / 0.05);
+
+  /* Radii */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+}

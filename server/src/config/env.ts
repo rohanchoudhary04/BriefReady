@@ -76,7 +76,10 @@ hydrateEnvFiles();
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(5050),
-  CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+  CLIENT_ORIGIN: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() || 'http://localhost:5173'),
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   AI_TIMEOUT_MS: z.coerce.number().int().min(2000).max(120000).default(25000),

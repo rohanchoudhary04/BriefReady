@@ -10,29 +10,38 @@ import type { createAiService } from './services/aiService.js';
 import type { createPortalService } from './services/portalService.js';
 import { PortalServiceError } from './services/portalStore.js';
 
-function parseAllowedOrigins(rawOrigin: string): string[] {
+export function parseAllowedOrigins(rawOrigin: string): string[] {
   return rawOrigin
     .split(',')
-    .map((origin) =>
-      origin
+    .map((origin) => {
+      let cleaned = origin
         .trim()
         .replace(/^['"]|['"]$/g, '')
         .trim()
-        .replace(/\/+$/, ''),
-    )
+        .replace(/\/+$/, '');
+      if (
+        cleaned &&
+        cleaned !== '*' &&
+        !/^https?:\/\//i.test(cleaned)
+      ) {
+        const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleaned);
+        cleaned = `${isLocalHost ? 'http' : 'https'}://${cleaned}`;
+      }
+      return cleaned;
+    })
     .filter(Boolean);
 }
 
-function isOriginAllowed(origin: string, allowedPatterns: string[]): boolean {
+export function isOriginAllowed(origin: string, allowedPatterns: string[]): boolean {
   const normalized = origin.trim().replace(/\/+$/, '');
   for (const pattern of allowedPatterns) {
-    if (pattern === '*' || pattern === normalized) {
+    if (pattern === '*' || pattern.toLowerCase() === normalized.toLowerCase()) {
       return true;
     }
     if (pattern.includes('*')) {
       const escaped = pattern
         .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-        .replace(/\\\*/g, '[^/]+');
+        .replace(/\*/g, '[^/]+');
       if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
         return true;
       }
@@ -68,10 +77,15 @@ export function createApp(
           callback(null, true);
           return;
         }
+        console.warn(
+          `[BriefReady CORS] Blocked origin "${origin}". Allowed CLIENT_ORIGIN: [${allowedOrigins.join(', ')}]`,
+        );
         callback(new Error('Origin not allowed by CORS'));
       },
       methods: ['GET', 'POST', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
+      credentials: false,
+      optionsSuccessStatus: 204,
     }),
   );
   app.use(express.json({ limit: '150kb' }));

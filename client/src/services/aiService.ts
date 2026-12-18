@@ -15,7 +15,8 @@ import type { ClarificationSession } from '@/types/clarification';
 import type { ClientMessageExtraction } from '@/types/extraction';
 import type { GeneratedProjectBrief } from '@/types/generatedBrief';
 
-const AI_REQUEST_TIMEOUT_MS = 45000;
+const AI_REQUEST_TIMEOUT_MS = 55000;
+const HEALTH_CHECK_TIMEOUT_MS = 15000;
 
 export interface BackendHealthStatus {
   reachable: boolean;
@@ -92,6 +93,15 @@ async function postAiJson<TResponse>(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw new Error('AI request timed out. Using Demo Rule-Based Engine.');
     }
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && /failed to fetch/i.test(error.message))
+    ) {
+      const targetLabel = API_BASE_ORIGIN || window.location.origin;
+      throw new Error(
+        `Unable to reach AI backend (${targetLabel}). Check Render availability or CORS CLIENT_ORIGIN configuration.`,
+      );
+    }
     throw error instanceof Error
       ? error
       : new Error('Unable to connect to AI backend.');
@@ -102,7 +112,10 @@ async function postAiJson<TResponse>(
 
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
+  const timer = window.setTimeout(
+    () => controller.abort(),
+    HEALTH_CHECK_TIMEOUT_MS,
+  );
 
   try {
     const response = await fetch(resolveApiUrl('/api/health'), {

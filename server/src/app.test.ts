@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { createApp } from './app.js';
+import { createApp, isOriginAllowed, parseAllowedOrigins } from './app.js';
 import { createAiService } from './services/aiService.js';
 import {
   AiServiceError,
@@ -677,5 +677,36 @@ Let me know if you need more detail.`,
     expect(brief.technicalRequirements[0].status).toBe('To be confirmed');
     expect(brief.outOfScope.some((item: { source: string }) => item.source === 'To be confirmed')).toBe(true);
     expect(brief.risksAndOpenQuestions.unresolvedRequirements.some((r: string) => r.includes('To be confirmed'))).toBe(true);
+  });
+
+  it('normalizes CLIENT_ORIGIN values and enforces CORS allowed origins', async () => {
+    const parsed = parseAllowedOrigins(
+      ' "https://briefready.vercel.app/", briefready-preview.vercel.app , https://*.vercel.app , http://localhost:5173 ',
+    );
+    expect(parsed).toEqual([
+      'https://briefready.vercel.app',
+      'https://briefready-preview.vercel.app',
+      'https://*.vercel.app',
+      'http://localhost:5173',
+    ]);
+    expect(isOriginAllowed('https://briefready.vercel.app', parsed)).toBe(true);
+    expect(isOriginAllowed('https://briefready-git-main-user.vercel.app', parsed)).toBe(true);
+    expect(isOriginAllowed('http://localhost:5173', parsed)).toBe(true);
+    expect(isOriginAllowed('https://evil.example.com', parsed)).toBe(false);
+
+    const app = createApp();
+    const okCorsRes = await request(app)
+      .options('/api/ai/extract-message')
+      .set('Origin', 'http://localhost:5173')
+      .set('Access-Control-Request-Method', 'POST');
+    expect(okCorsRes.status).toBe(204);
+    expect(okCorsRes.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+
+    const badCorsRes = await request(app)
+      .options('/api/ai/extract-message')
+      .set('Origin', 'https://untrusted-site.example.com')
+      .set('Access-Control-Request-Method', 'POST');
+    expect(badCorsRes.status).toBe(403);
+    expect(badCorsRes.body.code).toBe('CORS_FORBIDDEN');
   });
 });

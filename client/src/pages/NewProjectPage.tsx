@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useProjectBrief } from '@/hooks/useProjectBrief';
 import { cn } from '@/lib/utils';
+import { checkBackendHealth } from '@/services/aiService';
 
 const MIN_MESSAGE_CHARS = 10;
 
@@ -79,6 +80,11 @@ export function NewProjectPage() {
     () => draft?.projectName ?? '',
   );
   const [error, setError] = useState<string | null>(null);
+
+  // Warm up deployed Render backend quietly before user submits a message
+  useEffect(() => {
+    void checkBackendHealth();
+  }, []);
 
   const charCount = rawMessage.trim().length;
   const isReady = charCount >= MIN_MESSAGE_CHARS;

@@ -20,6 +20,7 @@ import {
   BriefRolesAndTechSection,
   BriefScopeSection,
   BriefTimelineAndRisksSection,
+  DeveloperHandoffSection,
 } from '@/components/brief';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { AiModeBanner } from '@/components/shared/AiModeBanner';
@@ -378,6 +379,12 @@ export function BriefPage() {
         onAddDeliverable={handleAddDeliverable}
         onSaveProgress={handleSaveChecklistProgress}
         savedMessage={checklistSavedMsg}
+      />
+
+      <DeveloperHandoffSection
+        project={activeProject}
+        briefDoc={briefDoc}
+        onStatusMessage={setStatusMessage}
       />
 
       <BriefEditModal

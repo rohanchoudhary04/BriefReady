@@ -307,7 +307,11 @@ export function BriefEditModal({
                   <div className="sm:col-span-3">
                     <Select
                       value={fr.status}
-                      options={['Confirmed', 'Needs Clarification']}
+                      options={[
+                        'Confirmed',
+                        'To be confirmed',
+                        'Needs Clarification',
+                      ]}
                       onChange={(e) =>
                         setDraftBrief((prev) => ({
                           ...prev,
@@ -318,6 +322,7 @@ export function BriefEditModal({
                                     ...item,
                                     status: e.target.value as
                                       | 'Confirmed'
+                                      | 'To be confirmed'
                                       | 'Needs Clarification',
                                   }
                                 : item,

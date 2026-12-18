@@ -47,7 +47,13 @@ export function BriefRolesAndTechSection({
                   {role.role}
                 </p>
                 <Badge
-                  variant={role.status === 'Confirmed' ? 'success' : 'neutral'}
+                  variant={
+                    role.status === 'Confirmed'
+                      ? 'success'
+                      : role.status === 'To be confirmed'
+                        ? 'warning'
+                        : 'neutral'
+                  }
                 >
                   {role.status}
                 </Badge>
@@ -95,7 +101,11 @@ export function BriefRolesAndTechSection({
                   <span className="min-w-0 break-words">{entry.value}</span>
                   <Badge
                     variant={
-                      entry.status === 'Confirmed' ? 'success' : 'neutral'
+                      entry.status === 'Confirmed'
+                        ? 'success'
+                        : entry.status === 'To be confirmed'
+                          ? 'warning'
+                          : 'neutral'
                     }
                     className="shrink-0"
                   >

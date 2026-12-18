@@ -9,6 +9,7 @@ import type {
   ExtractedField,
   ExtractedRequirementItem,
 } from '@/types/extraction';
+import { verifyExactSourceQuote } from '@/lib/evidenceUtils';
 import { calculateWeightedCompleteness } from './completenessScoringService';
 import { analyzeProjectBrief } from './requirementAnalysisEngine';
 
@@ -18,9 +19,9 @@ function findQuote(text: string, regex: RegExp): string | undefined {
     .map((s) => s.trim())
     .filter(Boolean);
   const match = sentences.find((s) => regex.test(s));
-  if (match) return match;
+  if (match) return verifyExactSourceQuote(text, match);
   const direct = text.match(regex);
-  return direct ? direct[0] : undefined;
+  return direct ? verifyExactSourceQuote(text, direct[0]) : undefined;
 }
 
 function detectCategory(text: string, rawProjectName?: string): ExtractedField {
@@ -658,10 +659,8 @@ export function buildBriefAndAnalysisFromExtraction(
     .filter((item) => item.status === 'confirmed')
     .map((item) => item.title);
 
-  const fallbackFeatures =
-    confirmedFeatures.length > 0
-      ? confirmedFeatures
-      : extraction.featuresAndRequirements.map((item) => item.title);
+  // Never silently promote inferred or unclear features into confirmed expectedFeatures
+  const strictExpectedFeatures = confirmedFeatures;
 
   const additionalParts: string[] = [];
   if (extraction.timelineAndBudget.budget.status === 'confirmed') {
@@ -697,7 +696,7 @@ export function buildBriefAndAnalysisFromExtraction(
       extraction.objectives.status === 'missing'
         ? 'Not explicitly specified in client message'
         : extraction.objectives.value,
-    expectedFeatures: fallbackFeatures,
+    expectedFeatures: strictExpectedFeatures,
     timeline: mapTimeline(extraction.timelineAndBudget.timeline),
     additionalInfo: additionalParts.join(' · '),
     submittedAt: extraction.extractedAt,
@@ -706,7 +705,8 @@ export function buildBriefAndAnalysisFromExtraction(
   // Run base analysis then enforce strict Confirmed vs Inferred separation
   const baseAnalysis = analyzeProjectBrief(brief);
 
-  // Build confirmed requirements strictly from status === 'confirmed' items!
+  // Build confirmed requirements strictly from status === 'confirmed' items
+  // with verbatim sourceQuote verification against rawMessage!
   const strictConfirmed = [
     ...(extraction.overview.projectName.status === 'confirmed'
       ? [
@@ -714,7 +714,11 @@ export function buildBriefAndAnalysisFromExtraction(
             id: 'conf-msg-name',
             title: `Project: ${extraction.overview.projectName.value}`,
             description: `Directly provided project title (${extraction.overview.projectCategory.value}).`,
-            source: extraction.overview.projectName.sourceQuote ?? 'Client Message',
+            source: 'Client Message',
+            sourceQuote: verifyExactSourceQuote(
+              extraction.rawMessage,
+              extraction.overview.projectName.sourceQuote,
+            ),
           },
         ]
       : []),
@@ -724,7 +728,11 @@ export function buildBriefAndAnalysisFromExtraction(
             id: 'conf-msg-audience',
             title: 'Confirmed Target Audience',
             description: extraction.targetAudience.value,
-            source: extraction.targetAudience.sourceQuote ?? 'Client Message',
+            source: 'Client Message',
+            sourceQuote: verifyExactSourceQuote(
+              extraction.rawMessage,
+              extraction.targetAudience.sourceQuote,
+            ),
           },
         ]
       : []),
@@ -734,9 +742,11 @@ export function buildBriefAndAnalysisFromExtraction(
             id: 'conf-msg-timeline',
             title: `Confirmed Timeline: ${extraction.timelineAndBudget.timeline.value}`,
             description: 'Delivery timeframe explicitly stated in client message.',
-            source:
-              extraction.timelineAndBudget.timeline.sourceQuote ??
-              'Client Message',
+            source: 'Client Message',
+            sourceQuote: verifyExactSourceQuote(
+              extraction.rawMessage,
+              extraction.timelineAndBudget.timeline.sourceQuote,
+            ),
           },
         ]
       : []),
@@ -746,20 +756,29 @@ export function buildBriefAndAnalysisFromExtraction(
             id: 'conf-msg-budget',
             title: `Confirmed Budget: ${extraction.timelineAndBudget.budget.value}`,
             description: 'Budget constraint stated in client message.',
-            source:
-              extraction.timelineAndBudget.budget.sourceQuote ??
-              'Client Message',
+            source: 'Client Message',
+            sourceQuote: verifyExactSourceQuote(
+              extraction.rawMessage,
+              extraction.timelineAndBudget.budget.sourceQuote,
+            ),
           },
         ]
       : []),
     ...extraction.featuresAndRequirements
       .filter((item) => item.status === 'confirmed')
-      .map((item) => ({
-        id: `conf-ext-${item.id}`,
-        title: item.title,
-        description: item.description,
-        source: item.sourceQuote ?? 'Client Message',
-      })),
+      .map((item) => {
+        const verifiedQuote = verifyExactSourceQuote(
+          extraction.rawMessage,
+          item.sourceQuote,
+        );
+        return {
+          id: `conf-ext-${item.id}`,
+          title: item.title,
+          description: item.description,
+          source: 'Client Message',
+          sourceQuote: verifiedQuote,
+        };
+      }),
   ];
 
   // Collect inferred fields explicitly into importantAssumptions (never confirmed!)
@@ -789,14 +808,21 @@ export function buildBriefAndAnalysisFromExtraction(
   // Merge unclear items from extraction
   const unclearFromExtraction = extraction.featuresAndRequirements
     .filter((item) => item.status === 'unclear')
-    .map((item) => ({
-      id: `unclear-ext-${item.id}`,
-      vagueTerm: item.title,
-      originalStatement: item.sourceQuote ?? item.description,
-      whyItIsUnclear: item.description,
-      suggestedClarification:
-        'Convert into measurable acceptance criteria with the client.',
-    }));
+    .map((item) => {
+      const verifiedQuote = verifyExactSourceQuote(
+        extraction.rawMessage,
+        item.sourceQuote ?? item.description,
+      );
+      return {
+        id: `unclear-ext-${item.id}`,
+        vagueTerm: item.title,
+        originalStatement: verifiedQuote ?? item.description,
+        whyItIsUnclear: item.description,
+        suggestedClarification:
+          'Convert into measurable acceptance criteria with the client.',
+        sourceQuote: verifiedQuote,
+      };
+    });
 
   const mergedUnclear = [...unclearFromExtraction];
   for (const u of baseAnalysis.unclearRequirements) {
@@ -805,7 +831,13 @@ export function buildBriefAndAnalysisFromExtraction(
         existing.vagueTerm.toLowerCase().includes(u.vagueTerm.split(' ')[0].toLowerCase()),
       )
     ) {
-      mergedUnclear.push(u);
+      mergedUnclear.push({
+        ...u,
+        sourceQuote: verifyExactSourceQuote(
+          extraction.rawMessage,
+          u.sourceQuote ?? u.originalStatement,
+        ),
+      });
     }
   }
 

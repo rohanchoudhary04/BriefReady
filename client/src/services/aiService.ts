@@ -3,6 +3,7 @@ import { createClarificationSession } from './clarificationQuestionEngine';
 import { calculateWeightedCompleteness } from './completenessScoringService';
 import { extractClientMessageRuleBased } from './messageExtractionEngine';
 import { analyzeProjectBrief } from './requirementAnalysisEngine';
+import { verifyExactSourceQuote } from '@/lib/evidenceUtils';
 import { API_BASE_ORIGIN, resolveApiUrl } from '@/lib/apiConfig';
 import type {
   AiExecutionMode,
@@ -14,7 +15,7 @@ import type { ClarificationSession } from '@/types/clarification';
 import type { ClientMessageExtraction } from '@/types/extraction';
 import type { GeneratedProjectBrief } from '@/types/generatedBrief';
 
-const AI_REQUEST_TIMEOUT_MS = 30000;
+const AI_REQUEST_TIMEOUT_MS = 45000;
 
 export interface BackendHealthStatus {
   reachable: boolean;
@@ -126,6 +127,18 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   }
 }
 
+function sanitizeExtractedFieldClient<
+  T extends { status: string; sourceQuote?: string },
+>(field: T, rawMessage: string): T {
+  if (field.status === 'missing') {
+    return { ...field, sourceQuote: undefined };
+  }
+  return {
+    ...field,
+    sourceQuote: verifyExactSourceQuote(rawMessage, field.sourceQuote),
+  };
+}
+
 export async function extractClientMessageWithAi(
   rawMessage: string,
   optionalProjectName?: string,
@@ -141,18 +154,78 @@ export async function extractClientMessageWithAi(
         rawMessage,
       },
     );
+    const verified: ClientMessageExtraction = {
+      ...remote.data,
+      projectId: id,
+      rawMessage,
+      optionalProjectName: optionalProjectName?.trim() || undefined,
+      engineLabel: 'Gemini AI',
+      aiMode: 'gemini',
+      aiModel: remote.model,
+      overview: {
+        projectName: sanitizeExtractedFieldClient(
+          remote.data.overview.projectName,
+          rawMessage,
+        ),
+        projectCategory: sanitizeExtractedFieldClient(
+          remote.data.overview.projectCategory,
+          rawMessage,
+        ),
+        projectDescription: sanitizeExtractedFieldClient(
+          remote.data.overview.projectDescription,
+          rawMessage,
+        ),
+      },
+      objectives: sanitizeExtractedFieldClient(remote.data.objectives, rawMessage),
+      targetAudience: sanitizeExtractedFieldClient(
+        remote.data.targetAudience,
+        rawMessage,
+      ),
+      featuresAndRequirements: remote.data.featuresAndRequirements.map((item) =>
+        sanitizeExtractedFieldClient(item, rawMessage),
+      ),
+      timelineAndBudget: {
+        timeline: sanitizeExtractedFieldClient(
+          remote.data.timelineAndBudget.timeline,
+          rawMessage,
+        ),
+        budget: sanitizeExtractedFieldClient(
+          remote.data.timelineAndBudget.budget,
+          rawMessage,
+        ),
+      },
+      technicalPreferences: {
+        technologies: sanitizeExtractedFieldClient(
+          remote.data.technicalPreferences.technologies,
+          rawMessage,
+        ),
+        integrations: sanitizeExtractedFieldClient(
+          remote.data.technicalPreferences.integrations,
+          rawMessage,
+        ),
+        userRoles: sanitizeExtractedFieldClient(
+          remote.data.technicalPreferences.userRoles,
+          rawMessage,
+        ),
+        securityAndPerformance: sanitizeExtractedFieldClient(
+          remote.data.technicalPreferences.securityAndPerformance,
+          rawMessage,
+        ),
+      },
+      designPreferences: sanitizeExtractedFieldClient(
+        remote.data.designPreferences,
+        rawMessage,
+      ),
+      constraints: sanitizeExtractedFieldClient(
+        remote.data.constraints,
+        rawMessage,
+      ),
+    };
+
     return {
       mode: 'gemini',
       model: remote.model,
-      data: {
-        ...remote.data,
-        projectId: id,
-        rawMessage,
-        optionalProjectName: optionalProjectName?.trim() || undefined,
-        engineLabel: 'Gemini AI',
-        aiMode: 'gemini',
-        aiModel: remote.model,
-      },
+      data: verified,
     };
   } catch (error) {
     const reason =
@@ -185,17 +258,42 @@ export async function analyzeRequirementsWithAi(
       '/api/ai/analyze',
       brief,
     );
+    const sourceCorpus = [
+      brief.description,
+      brief.mainObjectives,
+      brief.targetAudience,
+      brief.expectedFeatures.join('\n'),
+      brief.additionalInfo,
+      brief.projectName,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const verifiedConfirmed = remote.data.confirmedRequirements.map((item) => ({
+      ...item,
+      sourceQuote: verifyExactSourceQuote(sourceCorpus, item.sourceQuote),
+    }));
+    const verifiedUnclear = remote.data.unclearRequirements.map((item) => ({
+      ...item,
+      sourceQuote: verifyExactSourceQuote(
+        sourceCorpus,
+        item.sourceQuote ?? item.originalStatement,
+      ),
+    }));
+
     const scored = calculateWeightedCompleteness({
       brief,
-      confirmed: remote.data.confirmedRequirements,
+      confirmed: verifiedConfirmed,
       missing: remote.data.missingInformation,
-      unclear: remote.data.unclearRequirements,
+      unclear: verifiedUnclear,
     });
     return {
       mode: 'gemini',
       model: remote.model,
       data: {
         ...remote.data,
+        confirmedRequirements: verifiedConfirmed,
+        unclearRequirements: verifiedUnclear,
         projectId: brief.id,
         completenessScore: scored.totalScore,
         categoryBreakdown: scored.breakdown,

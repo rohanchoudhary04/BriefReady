@@ -72,13 +72,18 @@ export const submittedBriefSchema = z.object({
   description: z.string().trim().min(20).max(8000),
   targetAudience: z.string().trim().min(2).max(1000),
   mainObjectives: z.string().trim().min(5).max(4000),
-  expectedFeatures: z.array(z.string().trim().min(1).max(400)).min(1).max(40),
+  expectedFeatures: z.array(z.string().trim().min(1).max(400)).max(40),
   timeline: z.enum(PROJECT_TIMELINES),
   additionalInfo: z.string().trim().max(4000).optional().default(''),
   submittedAt: z.string().optional(),
 });
 
 export const analyzeRequestSchema = submittedBriefSchema;
+
+const optionalCleanString = z
+  .string()
+  .nullish()
+  .transform((val) => (val && val.trim().length > 0 ? val : undefined));
 
 export const analysisResultSchema = z.object({
   projectId: z.string().optional(),
@@ -89,6 +94,7 @@ export const analysisResultSchema = z.object({
       title: z.string().trim().min(1),
       description: z.string().trim().min(1),
       source: z.string().trim().min(1),
+      sourceQuote: optionalCleanString,
     }),
   ),
   missingInformation: z.array(
@@ -107,6 +113,7 @@ export const analysisResultSchema = z.object({
       originalStatement: z.string().trim().min(1),
       whyItIsUnclear: z.string().trim().min(1),
       suggestedClarification: z.string().trim().min(1),
+      sourceQuote: optionalCleanString,
     }),
   ),
   potentialRisks: z.array(
@@ -127,11 +134,6 @@ export const questionsRequestSchema = z.object({
   analysis: analysisResultSchema,
 });
 
-const optionalCleanString = z
-  .string()
-  .nullish()
-  .transform((val) => (val && val.trim().length > 0 ? val : undefined));
-
 function normalizeTimeline(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   const trimmed = val.trim();
@@ -147,8 +149,9 @@ function normalizeFunctionalStatus(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   const lower = val.trim().toLowerCase();
   if (lower === 'confirmed') return 'Confirmed';
+  if (lower === 'to be confirmed' || lower === 'tbc') return 'To be confirmed';
   if (lower === 'needs clarification' || lower === 'not specified') {
-    return 'Needs Clarification';
+    return 'To be confirmed';
   }
   return val.trim();
 }
@@ -157,6 +160,7 @@ function normalizeNfrStatus(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   const lower = val.trim().toLowerCase();
   if (lower === 'confirmed') return 'Confirmed';
+  if (lower === 'to be confirmed' || lower === 'tbc') return 'To be confirmed';
   if (lower === 'needs clarification') return 'Needs clarification';
   if (lower === 'not specified') return 'Not specified';
   return val.trim();
@@ -166,8 +170,9 @@ function normalizeBinaryStatus(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   const lower = val.trim().toLowerCase();
   if (lower === 'confirmed') return 'Confirmed';
+  if (lower === 'to be confirmed' || lower === 'tbc') return 'To be confirmed';
   if (lower === 'not specified' || lower === 'needs clarification') {
-    return 'Not specified';
+    return 'To be confirmed';
   }
   return val.trim();
 }
@@ -268,7 +273,7 @@ export const geminiBriefOutputSchema = z.object({
       priority: z.enum(PRIORITY_LEVELS),
       status: z.preprocess(
         normalizeFunctionalStatus,
-        z.enum(['Confirmed', 'Needs Clarification']),
+        z.enum(['Confirmed', 'To be confirmed', 'Needs Clarification']),
       ),
     }),
   ),
@@ -279,7 +284,12 @@ export const geminiBriefOutputSchema = z.object({
       specification: z.string().trim().min(1),
       status: z.preprocess(
         normalizeNfrStatus,
-        z.enum(['Confirmed', 'Needs clarification', 'Not specified']),
+        z.enum([
+          'Confirmed',
+          'To be confirmed',
+          'Needs clarification',
+          'Not specified',
+        ]),
       ),
     }),
   ),
@@ -293,7 +303,7 @@ export const geminiBriefOutputSchema = z.object({
         permissions: z.string().trim().min(1),
         status: z.preprocess(
           normalizeBinaryStatus,
-          z.enum(['Confirmed', 'Not specified']),
+          z.enum(['Confirmed', 'To be confirmed', 'Not specified']),
         ),
       }),
     ),
@@ -314,7 +324,7 @@ export const geminiBriefOutputSchema = z.object({
       value: z.string().trim().min(1),
       status: z.preprocess(
         normalizeBinaryStatus,
-        z.enum(['Confirmed', 'Not specified']),
+        z.enum(['Confirmed', 'To be confirmed', 'Not specified']),
       ),
     }),
   ),

@@ -44,6 +44,7 @@ export interface ConfirmedRequirement {
   title: string;
   description: string;
   source: string;
+  sourceQuote?: string;
 }
 
 export interface MissingInformationItem {
@@ -60,6 +61,7 @@ export interface UnclearRequirementItem {
   originalStatement: string;
   whyItIsUnclear: string;
   suggestedClarification: string;
+  sourceQuote?: string;
 }
 
 export interface ProjectRiskItem {

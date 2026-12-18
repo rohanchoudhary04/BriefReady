@@ -9,12 +9,14 @@ import {
   FilePlus2,
   HelpCircle,
   Save,
+  Share2,
   Sparkles,
 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import {
   ClarificationProgressCard,
   QuestionCard,
+  SharePortalModal,
 } from '@/components/questions';
 import { AiModeBanner } from '@/components/shared/AiModeBanner';
 import { Badge } from '@/components/ui/badge';
@@ -59,7 +61,7 @@ function formatTime(iso: string): string {
 
 export function QuestionsPage() {
   const navigate = useNavigate();
-  const { isGuest } = useAuth();
+  const { isGuest, isAuthenticated } = useAuth();
   const {
     projects,
     activeProject,
@@ -71,6 +73,7 @@ export function QuestionsPage() {
     updateClarificationAnswer,
     saveClarificationProgress,
     completeClarificationSession,
+    refreshProjects,
   } = useProjectBrief();
 
   const [selectedCategory, setSelectedCategory] = useState<
@@ -79,6 +82,7 @@ export function QuestionsPage() {
   const [missingIds, setMissingIds] = useState<string[]>([]);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   const activeProjectId = activeProject?.brief.id ?? null;
 
@@ -87,6 +91,15 @@ export function QuestionsPage() {
       ensureClarificationSession(activeProjectId);
     }
   }, [activeProjectId, activeProject?.clarification, ensureClarificationSession]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !activeProjectId) return;
+    const handleFocus = () => {
+      void refreshProjects();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [isAuthenticated, activeProjectId, refreshProjects]);
 
   const session = activeProject?.clarification ?? null;
 
@@ -287,25 +300,38 @@ export function QuestionsPage() {
           </p>
         </div>
 
-        {projects.length > 1 && (
-          <div className="w-full sm:w-72">
-            <Select
-              label="Active Project"
-              value={brief.id}
-              onChange={(event) => {
-                setSelectedCategory('All');
-                setMissingIds([]);
-                setValidationError(null);
-                setSaveBanner(null);
-                selectProject(event.target.value);
-              }}
-              options={projects.map((item) => ({
-                label: item.brief.projectName,
-                value: item.brief.id,
-              }))}
-            />
-          </div>
-        )}
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-end">
+          {projects.length > 1 && (
+            <div className="w-full sm:w-72">
+              <Select
+                label="Active Project"
+                value={brief.id}
+                onChange={(event) => {
+                  setSelectedCategory('All');
+                  setMissingIds([]);
+                  setValidationError(null);
+                  setSaveBanner(null);
+                  selectProject(event.target.value);
+                }}
+                options={projects.map((item) => ({
+                  label: item.brief.projectName,
+                  value: item.brief.id,
+                }))}
+              />
+            </div>
+          )}
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShareModalOpen(true)}
+            disabled={isGenerating || totalQuestions === 0}
+            className="shrink-0"
+          >
+            <Share2 className="h-4 w-4 text-[#635BFF]" aria-hidden="true" />
+            Share with Client
+          </Button>
+        </div>
       </div>
 
       {/* Active AI Mode Banner */}
@@ -441,6 +467,15 @@ export function QuestionsPage() {
         </Button>
 
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShareModalOpen(true)}
+            disabled={isGenerating || totalQuestions === 0}
+          >
+            <Share2 className="h-4 w-4 text-[#635BFF]" aria-hidden="true" />
+            Share with Client
+          </Button>
           <Button type="button" variant="outline" onClick={handleSaveProgress}>
             <Save className="h-4 w-4" aria-hidden="true" />
             Save Progress
@@ -451,6 +486,17 @@ export function QuestionsPage() {
           </Button>
         </div>
       </div>
+
+      <SharePortalModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        projectId={brief.id}
+        projectName={brief.projectName}
+        questionCount={totalQuestions}
+        isGuest={isGuest}
+        onEnsureSavedQuestions={() => saveClarificationProgress(brief.id)}
+        onRefreshOwnerAnswers={refreshProjects}
+      />
     </PageContainer>
   );
 }

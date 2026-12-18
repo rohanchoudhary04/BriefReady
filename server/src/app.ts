@@ -4,8 +4,11 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { createAiRouter } from './routes/ai.routes.js';
 import { healthRouter } from './routes/health.routes.js';
+import { createPortalRouter } from './routes/portal.routes.js';
 import { AiServiceError } from './services/geminiClient.js';
 import type { createAiService } from './services/aiService.js';
+import type { createPortalService } from './services/portalService.js';
+import { PortalServiceError } from './services/portalStore.js';
 
 function parseAllowedOrigins(rawOrigin: string): string[] {
   return rawOrigin
@@ -38,7 +41,10 @@ function isOriginAllowed(origin: string, allowedPatterns: string[]): boolean {
   return false;
 }
 
-export function createApp(customAiService?: ReturnType<typeof createAiService>) {
+export function createApp(
+  customAiService?: ReturnType<typeof createAiService>,
+  customPortalService?: ReturnType<typeof createPortalService>,
+) {
   const app = express();
 
   // Required behind Render / reverse proxies for accurate rate-limiter IP detection
@@ -80,6 +86,7 @@ export function createApp(customAiService?: ReturnType<typeof createAiService>) 
 
   app.use('/api', healthRouter);
   app.use('/api/ai', createAiRouter(customAiService));
+  app.use('/api/portal', createPortalRouter(customPortalService));
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({
@@ -92,6 +99,15 @@ export function createApp(customAiService?: ReturnType<typeof createAiService>) 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       if (err instanceof AiServiceError) {
+        res.status(err.statusCode).json({
+          ok: false,
+          code: err.code,
+          message: err.message,
+        });
+        return;
+      }
+
+      if (err instanceof PortalServiceError) {
         res.status(err.statusCode).json({
           ok: false,
           code: err.code,

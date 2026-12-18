@@ -1,3 +1,4 @@
+import { verifyExactSourceQuote } from '@/lib/evidenceUtils';
 import { calculateWeightedCompleteness } from './completenessScoringService';
 import type {
   ConfirmedRequirement,
@@ -285,18 +286,21 @@ function buildConfirmedRequirements(
       title: `${brief.projectName} (${brief.category})`,
       description: brief.description.trim(),
       source: 'Project Description',
+      sourceQuote: brief.description.trim(),
     },
     {
       id: 'conf-audience',
       title: 'Defined Target Audience',
       description: brief.targetAudience.trim(),
       source: 'Target Audience',
+      sourceQuote: brief.targetAudience.trim(),
     },
     {
       id: 'conf-objectives',
       title: 'Primary Business & User Objectives',
       description: brief.mainObjectives.trim(),
       source: 'Main Objectives',
+      sourceQuote: brief.mainObjectives.trim(),
     },
   ];
 
@@ -317,6 +321,7 @@ function buildConfirmedRequirements(
       title: cleanFeature,
       description: `Explicitly requested capability included in the initial functional scope.`,
       source: 'Expected Features',
+      sourceQuote: cleanFeature,
     });
   });
 
@@ -326,6 +331,7 @@ function buildConfirmedRequirements(
       title: 'Additional Context & Constraints',
       description: brief.additionalInfo.trim(),
       source: 'Additional Information',
+      sourceQuote: brief.additionalInfo.trim(),
     });
   }
 
@@ -398,12 +404,14 @@ function detectUnclearRequirements(
   for (const rule of VAGUE_RULES) {
     const matchedRegex = rule.patterns.find((regex) => regex.test(fullText));
     if (matchedRegex) {
+      const statement = extractSentenceForMatch(fullText, matchedRegex);
       unclear.push({
         id: rule.id,
         vagueTerm: rule.term,
-        originalStatement: extractSentenceForMatch(fullText, matchedRegex),
+        originalStatement: statement,
         whyItIsUnclear: rule.whyItIsUnclear,
         suggestedClarification: rule.suggestedClarification,
+        sourceQuote: verifyExactSourceQuote(fullText, statement),
       });
     }
   }

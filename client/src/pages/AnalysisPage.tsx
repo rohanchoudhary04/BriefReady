@@ -15,6 +15,7 @@ import {
   CompletenessScoreCard,
   ConfirmedRequirementsSection,
   ExtractedReviewSection,
+  type EvidenceSelectionTarget,
   MissingInformationSection,
   PotentialRisksSection,
   UnclearRequirementsSection,
@@ -56,6 +57,8 @@ export function AnalysisPage() {
   } = useProjectBrief();
 
   const [reanalysisBanner, setReanalysisBanner] = useState<string | null>(null);
+  const [selectedEvidence, setSelectedEvidence] =
+    useState<EvidenceSelectionTarget | null>(null);
 
   if (!activeProject) {
     return (
@@ -143,8 +146,21 @@ export function AnalysisPage() {
   const assumptions = analysis.importantAssumptions ?? [];
   const suggestions = analysis.descriptionSuggestions ?? [];
 
+  const rawMessageText =
+    activeProject.extraction?.rawMessage ?? activeProject.rawClientMessage;
+
+  const handleSelectEvidence = (target: EvidenceSelectionTarget) => {
+    setSelectedEvidence((prev) => (prev?.id === target.id ? null : target));
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById('original-client-message')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
   const handleReanalyze = async () => {
     setReanalysisBanner(null);
+    setSelectedEvidence(null);
     const updated = await reanalyzeProject(brief.id);
     if (updated) {
       setReanalysisBanner(
@@ -302,6 +318,9 @@ export function AnalysisPage() {
         <ExtractedReviewSection
           key={activeProject.extraction.extractedAt}
           extraction={activeProject.extraction}
+          selectedEvidence={selectedEvidence}
+          onSelectEvidence={handleSelectEvidence}
+          onClearEvidence={() => setSelectedEvidence(null)}
           onSaveExtraction={(updated) => {
             updateProjectExtraction(brief.id, updated);
             setReanalysisBanner(
@@ -313,11 +332,21 @@ export function AnalysisPage() {
 
       {/* Detailed Analysis Sections */}
       <div className="grid gap-6 lg:grid-cols-2">
-        <ConfirmedRequirementsSection items={analysis.confirmedRequirements} />
+        <ConfirmedRequirementsSection
+          items={analysis.confirmedRequirements}
+          rawMessage={rawMessageText}
+          selectedEvidenceId={selectedEvidence?.id}
+          onSelectEvidence={rawMessageText ? handleSelectEvidence : undefined}
+        />
         <MissingInformationSection items={analysis.missingInformation} />
       </div>
 
-      <UnclearRequirementsSection items={analysis.unclearRequirements} />
+      <UnclearRequirementsSection
+        items={analysis.unclearRequirements}
+        rawMessage={rawMessageText}
+        selectedEvidenceId={selectedEvidence?.id}
+        onSelectEvidence={rawMessageText ? handleSelectEvidence : undefined}
+      />
 
       <PotentialRisksSection items={analysis.potentialRisks} />
 

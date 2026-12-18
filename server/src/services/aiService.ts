@@ -15,15 +15,21 @@ import {
   buildGenerateBriefPrompt,
   buildQuestionsPrompt,
 } from './aiPrompts.js';
+import {
+  enforceAnalysisEvidence,
+  enforceBriefGuardrails,
+  enforceExtractionEvidence,
+} from './evidenceGuardrails.js';
 import { createGeminiRunner, type GeminiRunner } from './geminiClient.js';
 
 export function createAiService(runner: GeminiRunner = createGeminiRunner()) {
   return {
     async extractClientMessage(input: ExtractMessageRequestInput) {
-      const result = await runner.generateJson(
+      const rawResult = await runner.generateJson(
         buildExtractMessagePrompt(input),
         geminiExtractMessageOutputSchema,
       );
+      const result = enforceExtractionEvidence(rawResult, input.rawMessage);
 
       const projectId = input.projectId ?? `brief-${Date.now()}`;
 
@@ -42,10 +48,11 @@ export function createAiService(runner: GeminiRunner = createGeminiRunner()) {
     },
 
     async analyzeProject(brief: AnalyzeRequestInput) {
-      const result = await runner.generateJson(
+      const rawResult = await runner.generateJson(
         buildAnalyzePrompt(brief),
         geminiAnalysisOutputSchema,
       );
+      const result = enforceAnalysisEvidence(rawResult, brief);
 
       return {
         mode: 'gemini' as const,
@@ -85,10 +92,11 @@ export function createAiService(runner: GeminiRunner = createGeminiRunner()) {
     },
 
     async generateBrief(input: GenerateBriefRequestInput) {
-      const result = await runner.generateJson(
+      const rawResult = await runner.generateJson(
         buildGenerateBriefPrompt(input),
         geminiBriefOutputSchema,
       );
+      const result = enforceBriefGuardrails(rawResult, input);
 
       const projectId = input.brief.id ?? `brief-${Date.now()}`;
       const now = new Date().toISOString();

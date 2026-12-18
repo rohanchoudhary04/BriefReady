@@ -10,10 +10,16 @@ export type AiErrorCode =
   | 'GEMINI_UPSTREAM_ERROR';
 
 const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-flash-latest',
+  'gemini-3.1-flash-lite',
 ] as const;
+
+function sanitizeUpstreamMessage(raw: string): string {
+  return raw
+    .replace(/AIza[0-9A-Za-z_-]{15,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .slice(0, 240);
+}
 
 export class AiServiceError extends Error {
   readonly code: AiErrorCode;
@@ -247,7 +253,10 @@ ${originalPrompt}`;
 }
 
 export interface GeminiRunner {
-  generateJson<T>(prompt: string, schema: z.ZodType<T>): Promise<T>;
+  generateJson<T>(
+    prompt: string,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  ): Promise<T>;
   getResolvedModel?(): string;
 }
 
@@ -276,6 +285,13 @@ function isRetryableModelFallbackError(err: unknown): boolean {
   );
 }
 
+function isAuthOrKeyError(err: unknown): boolean {
+  const status = getErrorStatus(err);
+  if (status === 401 || status === 403) return true;
+  const msg = err instanceof Error ? err.message : '';
+  return /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(msg);
+}
+
 function isRateLimitError(err: unknown): boolean {
   const status = getErrorStatus(err);
   if (status === 429) return true;
@@ -291,7 +307,10 @@ export function createGeminiRunner(options?: GeminiRunnerOptions): GeminiRunner 
       return resolvedModel;
     },
 
-    async generateJson<T>(prompt: string, schema: z.ZodType<T>): Promise<T> {
+    async generateJson<T>(
+      prompt: string,
+      schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    ): Promise<T> {
       const isConfigured = options?.isConfigured ?? env.isGeminiConfigured;
       const apiKey = options?.apiKey ?? env.geminiApiKey;
       const primaryModel = options?.model ?? env.geminiModel;
@@ -355,6 +374,21 @@ export function createGeminiRunner(options?: GeminiRunnerOptions): GeminiRunner 
                 throw err;
               }
               lastError = err;
+              const errStatus = getErrorStatus(err);
+              const errMsg = sanitizeUpstreamMessage(
+                err instanceof Error ? err.message : String(err),
+              );
+              console.warn(
+                `[BriefReady Gemini] Model "${modelName}" failed (status=${errStatus ?? 'unknown'}): ${errMsg}`,
+              );
+
+              if (isAuthOrKeyError(err)) {
+                throw new AiServiceError(
+                  'GEMINI_UPSTREAM_ERROR',
+                  'Google Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY in backend environment variables.',
+                  503,
+                );
+              }
               const hasMoreModels = idx < candidateModels.length - 1;
               if (hasMoreModels && isRetryableModelFallbackError(err)) {
                 continue;

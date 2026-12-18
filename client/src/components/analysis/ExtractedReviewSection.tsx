@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Check,
   Edit3,
+  Highlighter,
   MessageSquareQuote,
   Plus,
   Trash2,
@@ -19,6 +20,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  findSentenceRangeForQuote,
+  NO_DIRECT_EVIDENCE_TEXT,
+  verifyExactSourceQuote,
+} from '@/lib/evidenceUtils';
+import { cn } from '@/lib/utils';
 import type {
   ClientMessageExtraction,
   ExtractedField,
@@ -26,9 +33,18 @@ import type {
   ExtractionStatus,
 } from '@/types/extraction';
 
+export interface EvidenceSelectionTarget {
+  id: string;
+  label: string;
+  sourceQuote?: string;
+}
+
 interface ExtractedReviewSectionProps {
   extraction: ClientMessageExtraction;
   onSaveExtraction: (updated: ClientMessageExtraction) => void;
+  selectedEvidence?: EvidenceSelectionTarget | null;
+  onSelectEvidence?: (target: EvidenceSelectionTarget) => void;
+  onClearEvidence?: () => void;
 }
 
 const statusBadgeVariant: Record<
@@ -57,18 +73,29 @@ const STATUS_OPTIONS = [
 
 interface EditableFieldRowProps {
   field: ExtractedField;
+  rawMessage: string;
   multiline?: boolean;
+  isHighlighted?: boolean;
+  onSelectEvidence?: (target: EvidenceSelectionTarget) => void;
   onSave: (next: ExtractedField) => void;
 }
 
 function EditableFieldRow({
   field,
+  rawMessage,
   multiline = false,
+  isHighlighted = false,
+  onSelectEvidence,
   onSave,
 }: EditableFieldRowProps) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(field.value);
   const [status, setStatus] = useState<ExtractionStatus>(field.status);
+  const verifiedQuote =
+    field.status === 'missing'
+      ? undefined
+      : verifyExactSourceQuote(rawMessage, field.sourceQuote);
+  const canInspectEvidence = field.status !== 'missing' && Boolean(onSelectEvidence);
 
   const handleSave = () => {
     onSave({
@@ -132,7 +159,14 @@ function EditableFieldRow({
   }
 
   return (
-    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-3.5">
+    <div
+      className={cn(
+        'rounded-xl border p-3.5 transition-colors',
+        isHighlighted
+          ? 'border-[#635BFF] bg-[#635BFF]/[0.05] ring-1 ring-[#635BFF]/30'
+          : 'border-[#E2E8F0] bg-[#F8FAFC]/70',
+      )}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -152,10 +186,52 @@ function EditableFieldRow({
           <p className="mt-1.5 break-words text-sm font-medium text-[#172033]">
             {field.value}
           </p>
-          {field.sourceQuote && (
-            <p className="mt-1.5 break-words text-[11px] italic text-[#64748B]">
-              Source: &ldquo;{field.sourceQuote}&rdquo;
-            </p>
+          {field.status !== 'missing' && (
+            <div className="mt-2">
+              {verifiedQuote ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectEvidence?.({
+                      id: field.id,
+                      label: field.label,
+                      sourceQuote: verifiedQuote,
+                    })
+                  }
+                  disabled={!canInspectEvidence}
+                  className={cn(
+                    'inline-flex max-w-full items-start gap-1.5 rounded-md border px-2 py-1 text-left text-[11px] transition-colors',
+                    isHighlighted
+                      ? 'border-[#635BFF] bg-[#635BFF]/10 text-[#172033]'
+                      : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#635BFF]/50 hover:text-[#172033]',
+                    canInspectEvidence && 'cursor-pointer',
+                  )}
+                >
+                  <Highlighter
+                    className="mt-0.5 h-3 w-3 shrink-0 text-[#635BFF]"
+                    aria-hidden="true"
+                  />
+                  <span className="break-words italic">
+                    Evidence: &ldquo;{verifiedQuote}&rdquo;
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectEvidence?.({
+                      id: field.id,
+                      label: field.label,
+                      sourceQuote: undefined,
+                    })
+                  }
+                  disabled={!canInspectEvidence}
+                  className="inline-flex items-center gap-1.5 text-[11px] text-[#64748B] hover:text-[#172033] cursor-pointer"
+                >
+                  <span className="italic">{NO_DIRECT_EVIDENCE_TEXT}</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -179,6 +255,9 @@ function EditableFieldRow({
 export function ExtractedReviewSection({
   extraction,
   onSaveExtraction,
+  selectedEvidence,
+  onSelectEvidence,
+  onClearEvidence,
 }: ExtractedReviewSectionProps) {
   const [newFeatureTitle, setNewFeatureTitle] = useState('');
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -242,26 +321,86 @@ export function ExtractedReviewSection({
     });
   };
 
+  const highlightRange = selectedEvidence?.sourceQuote
+    ? findSentenceRangeForQuote(extraction.rawMessage, selectedEvidence.sourceQuote)
+    : null;
+
   return (
     <div className="space-y-6">
       {/* Original Client Message Source Card */}
-      <Card>
+      <Card id="original-client-message">
         <CardHeader className="border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-2">
-            <MessageSquareQuote
-              className="h-4.5 w-4.5 text-[#635BFF]"
-              aria-hidden="true"
-            />
-            <CardTitle>Original Client Message</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquareQuote
+                className="h-4.5 w-4.5 text-[#635BFF]"
+                aria-hidden="true"
+              />
+              <CardTitle>Original Client Message</CardTitle>
+            </div>
+            {selectedEvidence && (
+              <div className="flex items-center gap-2">
+                <Badge variant={highlightRange ? 'default' : 'neutral'}>
+                  <Highlighter className="h-3 w-3" aria-hidden="true" />
+                  {highlightRange
+                    ? `Evidence: ${selectedEvidence.label}`
+                    : `${selectedEvidence.label}: ${NO_DIRECT_EVIDENCE_TEXT}`}
+                </Badge>
+                {onClearEvidence && (
+                  <button
+                    type="button"
+                    onClick={onClearEvidence}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] hover:text-[#172033] cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <CardDescription>
-            Source text used for extraction. AI inferences remain separated from
-            explicitly confirmed statements.
+            Source text used for extraction. Click any requirement below to
+            highlight its supporting sentence in this message.
           </CardDescription>
         </CardHeader>
-        <CardContent className="pt-5">
+        <CardContent className="space-y-3 pt-5">
+          {selectedEvidence && !highlightRange && (
+            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-[#64748B]">
+              <strong className="font-medium text-[#172033]">
+                {selectedEvidence.label}:
+              </strong>{' '}
+              {NO_DIRECT_EVIDENCE_TEXT} in the original client message.
+            </div>
+          )}
           <blockquote className="break-words rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-sm leading-relaxed whitespace-pre-wrap text-[#172033]">
-            {extraction.rawMessage}
+            {highlightRange ? (
+              <>
+                {extraction.rawMessage.slice(0, highlightRange.sentenceStart)}
+                <mark
+                  data-testid="highlighted-sentence"
+                  className="rounded bg-[#635BFF]/15 px-1 py-0.5 text-[#172033] ring-1 ring-[#635BFF]/40"
+                >
+                  {extraction.rawMessage.slice(
+                    highlightRange.sentenceStart,
+                    highlightRange.quoteStart,
+                  )}
+                  <span className="font-semibold underline decoration-[#635BFF] decoration-2 underline-offset-2">
+                    {extraction.rawMessage.slice(
+                      highlightRange.quoteStart,
+                      highlightRange.quoteEnd,
+                    )}
+                  </span>
+                  {extraction.rawMessage.slice(
+                    highlightRange.quoteEnd,
+                    highlightRange.sentenceEnd,
+                  )}
+                </mark>
+                {extraction.rawMessage.slice(highlightRange.sentenceEnd)}
+              </>
+            ) : (
+              extraction.rawMessage
+            )}
           </blockquote>
         </CardContent>
       </Card>
@@ -279,6 +418,11 @@ export function ExtractedReviewSection({
           <CardContent className="space-y-3 pt-5">
             <EditableFieldRow
               field={extraction.overview.projectName}
+              rawMessage={extraction.rawMessage}
+              isHighlighted={
+                selectedEvidence?.id === extraction.overview.projectName.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({
                   ...extraction,
@@ -288,6 +432,11 @@ export function ExtractedReviewSection({
             />
             <EditableFieldRow
               field={extraction.overview.projectCategory}
+              rawMessage={extraction.rawMessage}
+              isHighlighted={
+                selectedEvidence?.id === extraction.overview.projectCategory.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({
                   ...extraction,
@@ -297,7 +446,13 @@ export function ExtractedReviewSection({
             />
             <EditableFieldRow
               field={extraction.overview.projectDescription}
+              rawMessage={extraction.rawMessage}
               multiline
+              isHighlighted={
+                selectedEvidence?.id ===
+                extraction.overview.projectDescription.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({
                   ...extraction,
@@ -323,7 +478,10 @@ export function ExtractedReviewSection({
             <CardContent className="pt-5">
               <EditableFieldRow
                 field={extraction.objectives}
+                rawMessage={extraction.rawMessage}
                 multiline
+                isHighlighted={selectedEvidence?.id === extraction.objectives.id}
+                onSelectEvidence={onSelectEvidence}
                 onSave={(next) =>
                   onSaveExtraction({ ...extraction, objectives: next })
                 }
@@ -341,6 +499,11 @@ export function ExtractedReviewSection({
             <CardContent className="pt-5">
               <EditableFieldRow
                 field={extraction.targetAudience}
+                rawMessage={extraction.rawMessage}
+                isHighlighted={
+                  selectedEvidence?.id === extraction.targetAudience.id
+                }
+                onSelectEvidence={onSelectEvidence}
                 onSave={(next) =>
                   onSaveExtraction({ ...extraction, targetAudience: next })
                 }
@@ -357,8 +520,8 @@ export function ExtractedReviewSection({
             <div>
               <CardTitle>Features &amp; Requirements</CardTitle>
               <CardDescription className="mt-1">
-                Review extracted capabilities, verify sources, or edit/add
-                requirements before generating questions.
+                Review extracted capabilities, click any item to highlight its
+                sentence in the original message, or edit/add requirements.
               </CardDescription>
             </div>
             <Badge variant="default">
@@ -368,8 +531,14 @@ export function ExtractedReviewSection({
         </CardHeader>
 
         <CardContent className="space-y-3 pt-5">
-          {extraction.featuresAndRequirements.map((item) =>
-            editingItemId === item.id ? (
+          {extraction.featuresAndRequirements.map((item) => {
+            const verifiedQuote =
+              item.status === 'missing'
+                ? undefined
+                : verifyExactSourceQuote(extraction.rawMessage, item.sourceQuote);
+            const isItemHighlighted = selectedEvidence?.id === item.id;
+
+            return editingItemId === item.id ? (
               <div
                 key={item.id}
                 className="space-y-2.5 rounded-xl border border-[#635BFF]/40 bg-[#F8FAFC] p-4"
@@ -419,7 +588,32 @@ export function ExtractedReviewSection({
             ) : (
               <div
                 key={item.id}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-4 sm:flex-row sm:items-start"
+                onClick={() =>
+                  onSelectEvidence?.({
+                    id: item.id,
+                    label: item.title,
+                    sourceQuote: verifiedQuote,
+                  })
+                }
+                role={onSelectEvidence ? 'button' : undefined}
+                tabIndex={onSelectEvidence ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (onSelectEvidence && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectEvidence({
+                      id: item.id,
+                      label: item.title,
+                      sourceQuote: verifiedQuote,
+                    });
+                  }
+                }}
+                className={cn(
+                  'flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors sm:flex-row sm:items-start',
+                  isItemHighlighted
+                    ? 'border-[#635BFF] bg-[#635BFF]/[0.05] ring-1 ring-[#635BFF]/30'
+                    : 'border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#635BFF]/40',
+                  onSelectEvidence && 'cursor-pointer',
+                )}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -437,14 +631,38 @@ export function ExtractedReviewSection({
                   <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
                     {item.description}
                   </p>
-                  {item.sourceQuote && (
-                    <p className="mt-1.5 text-[11px] italic text-[#64748B]">
-                      Source: &ldquo;{item.sourceQuote}&rdquo;
-                    </p>
+                  {item.status !== 'missing' && (
+                    <div className="mt-2">
+                      {verifiedQuote ? (
+                        <span
+                          className={cn(
+                            'inline-flex max-w-full items-start gap-1.5 rounded-md border px-2 py-1 text-[11px]',
+                            isItemHighlighted
+                              ? 'border-[#635BFF] bg-[#635BFF]/10 text-[#172033]'
+                              : 'border-[#E2E8F0] bg-white text-[#64748B]',
+                          )}
+                        >
+                          <Highlighter
+                            className="mt-0.5 h-3 w-3 shrink-0 text-[#635BFF]"
+                            aria-hidden="true"
+                          />
+                          <span className="break-words italic">
+                            Evidence: &ldquo;{verifiedQuote}&rdquo;
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] italic text-[#64748B]">
+                          {NO_DIRECT_EVIDENCE_TEXT}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div
+                  className="flex shrink-0 items-center gap-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <button
                     type="button"
                     onClick={() => startEditItem(item)}
@@ -465,8 +683,8 @@ export function ExtractedReviewSection({
                   )}
                 </div>
               </div>
-            ),
-          )}
+            );
+          })}
 
           <div className="flex flex-col gap-2 pt-2 sm:flex-row">
             <Input
@@ -501,6 +719,11 @@ export function ExtractedReviewSection({
           <CardContent className="space-y-3 pt-5">
             <EditableFieldRow
               field={extraction.timelineAndBudget.timeline}
+              rawMessage={extraction.rawMessage}
+              isHighlighted={
+                selectedEvidence?.id === extraction.timelineAndBudget.timeline.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({
                   ...extraction,
@@ -513,6 +736,11 @@ export function ExtractedReviewSection({
             />
             <EditableFieldRow
               field={extraction.timelineAndBudget.budget}
+              rawMessage={extraction.rawMessage}
+              isHighlighted={
+                selectedEvidence?.id === extraction.timelineAndBudget.budget.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({
                   ...extraction,
@@ -536,13 +764,21 @@ export function ExtractedReviewSection({
           <CardContent className="space-y-3 pt-5">
             <EditableFieldRow
               field={extraction.designPreferences}
+              rawMessage={extraction.rawMessage}
+              isHighlighted={
+                selectedEvidence?.id === extraction.designPreferences.id
+              }
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({ ...extraction, designPreferences: next })
               }
             />
             <EditableFieldRow
               field={extraction.constraints}
+              rawMessage={extraction.rawMessage}
               multiline
+              isHighlighted={selectedEvidence?.id === extraction.constraints.id}
+              onSelectEvidence={onSelectEvidence}
               onSave={(next) =>
                 onSaveExtraction({ ...extraction, constraints: next })
               }
@@ -562,6 +798,12 @@ export function ExtractedReviewSection({
         <CardContent className="grid gap-3 pt-5 md:grid-cols-2">
           <EditableFieldRow
             field={extraction.technicalPreferences.technologies}
+            rawMessage={extraction.rawMessage}
+            isHighlighted={
+              selectedEvidence?.id ===
+              extraction.technicalPreferences.technologies.id
+            }
+            onSelectEvidence={onSelectEvidence}
             onSave={(next) =>
               onSaveExtraction({
                 ...extraction,
@@ -574,6 +816,12 @@ export function ExtractedReviewSection({
           />
           <EditableFieldRow
             field={extraction.technicalPreferences.integrations}
+            rawMessage={extraction.rawMessage}
+            isHighlighted={
+              selectedEvidence?.id ===
+              extraction.technicalPreferences.integrations.id
+            }
+            onSelectEvidence={onSelectEvidence}
             onSave={(next) =>
               onSaveExtraction({
                 ...extraction,
@@ -586,6 +834,12 @@ export function ExtractedReviewSection({
           />
           <EditableFieldRow
             field={extraction.technicalPreferences.userRoles}
+            rawMessage={extraction.rawMessage}
+            isHighlighted={
+              selectedEvidence?.id ===
+              extraction.technicalPreferences.userRoles.id
+            }
+            onSelectEvidence={onSelectEvidence}
             onSave={(next) =>
               onSaveExtraction({
                 ...extraction,
@@ -598,6 +852,12 @@ export function ExtractedReviewSection({
           />
           <EditableFieldRow
             field={extraction.technicalPreferences.securityAndPerformance}
+            rawMessage={extraction.rawMessage}
+            isHighlighted={
+              selectedEvidence?.id ===
+              extraction.technicalPreferences.securityAndPerformance.id
+            }
+            onSelectEvidence={onSelectEvidence}
             onSave={(next) =>
               onSaveExtraction({
                 ...extraction,

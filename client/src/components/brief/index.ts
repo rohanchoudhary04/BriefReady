@@ -6,4 +6,5 @@ export * from './BriefRequirementsSection';
 export * from './BriefRolesAndTechSection';
 export * from './BriefScopeSection';
 export * from './BriefTimelineAndRisksSection';
+export * from './DeveloperHandoffSection';
 export * from './FeatureListInput';

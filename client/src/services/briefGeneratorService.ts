@@ -178,7 +178,32 @@ export function compileGeneratedProjectBrief(
     });
   }
 
-  // Flag unanswered / skipped questions or unaddressed missing items as Not Yet Confirmed
+  // Flag unanswered / skipped questions, unanswered Missing/Unclear items, and inferred items as To be confirmed
+  const answeredQuestionsText = clarification
+    ? clarification.questions
+        .filter((q) => {
+          const ans = clarification.answers[q.id];
+          return Boolean(ans && !ans.skipped && isQuestionAnswered(q, ans));
+        })
+        .map((q) => {
+          const ans = clarification.answers[q.id];
+          return `${q.title} ${q.sourceTag} ${q.category} ${ans?.selectedValues.join(' ') ?? ''} ${ans?.customText ?? ''}`;
+        })
+        .join(' ')
+        .toLowerCase()
+    : '';
+
+  const overlapsAnswered = (text: string): boolean => {
+    if (!answeredQuestionsText) return false;
+    const tokens = text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 4);
+    if (tokens.length === 0) return false;
+    const hits = tokens.filter((t) => answeredQuestionsText.includes(t)).length;
+    return hits >= Math.min(2, tokens.length);
+  };
+
   const unansweredQuestions = clarification
     ? clarification.questions.filter(
         (q) => !isQuestionAnswered(q, clarification.answers[q.id]),
@@ -192,8 +217,8 @@ export function compileGeneratedProjectBrief(
     outOfScope.push({
       id: `scope-skipped-${idx + 1}`,
       title: q.title,
-      detail: 'Skipped by user during clarification; not confirmed for initial build.',
-      source: 'Skipped Clarification',
+      detail: 'To be confirmed — skipped during clarification; not confirmed for initial build.',
+      source: 'To be confirmed',
     });
   });
 
@@ -201,21 +226,70 @@ export function compileGeneratedProjectBrief(
     outOfScope.push({
       id: `scope-unanswered-${idx + 1}`,
       title: q.title,
-      detail: 'Awaiting client response before committing to build scope.',
-      source: 'Unanswered Question',
+      detail: 'To be confirmed — awaiting client response before committing to build scope.',
+      source: 'To be confirmed',
     });
   });
 
-  if (outOfScope.length === 0 && analysis.missingInformation.length > 0 && !clarification) {
-    analysis.missingInformation.forEach((m, idx) => {
+  const unansweredMissing = analysis.missingInformation.filter((m) => {
+    if (m.id === 'missing-roles' && rolesQA.text) return false;
+    if (m.id === 'missing-auth' && authQA.text) return false;
+    if (m.id === 'missing-payments' && paymentsQA.text) return false;
+    if (m.id === 'missing-security' && securityQA.text) return false;
+    if (m.id === 'missing-storage' && storageQA.text) return false;
+    if (m.id === 'missing-integrations' && integrationsQA.text) return false;
+    if (m.id === 'missing-deployment' && deploymentQA.text) return false;
+    if (m.id === 'missing-timeline' && deliveryDateQA.text) return false;
+    if (m.id === 'missing-budget' && budgetQA.text) return false;
+    if (m.id === 'missing-audience' && audienceConfirmQA.text) return false;
+    return !overlapsAnswered(`${m.area} ${m.title}`);
+  });
+
+  unansweredMissing.forEach((m, idx) => {
+    const alreadyListed = outOfScope.some((o) =>
+      o.title.toLowerCase().includes(m.area.toLowerCase()),
+    );
+    if (!alreadyListed) {
       outOfScope.push({
         id: `scope-missing-${idx + 1}`,
-        title: m.title,
-        detail: m.whyItMatters,
-        source: 'Unconfirmed Requirement',
+        title: `${m.title} (Missing)`,
+        detail: `To be confirmed — ${m.whyItMatters}`,
+        source: 'To be confirmed',
       });
+    }
+  });
+
+  const unansweredUnclear = analysis.unclearRequirements.filter(
+    (u) => !overlapsAnswered(`${u.vagueTerm} ${u.originalStatement}`),
+  );
+
+  unansweredUnclear.forEach((u, idx) => {
+    outOfScope.push({
+      id: `scope-unclear-${idx + 1}`,
+      title: `${u.vagueTerm} (Unclear)`,
+      detail: `To be confirmed — "${u.originalStatement}" requires measurable acceptance criteria.`,
+      source: 'To be confirmed',
     });
-  }
+  });
+
+  const unconfirmedExtractedReqs = (
+    extraction?.featuresAndRequirements ?? []
+  ).filter(
+    (item) =>
+      (item.status === 'inferred' || item.status === 'unclear') &&
+      !overlapsAnswered(item.title),
+  );
+
+  unconfirmedExtractedReqs.forEach((item, idx) => {
+    if (!outOfScope.some((o) => o.title.toLowerCase().includes(item.title.toLowerCase()))) {
+      outOfScope.push({
+        id: `scope-inferred-${idx + 1}`,
+        title: `${item.title} (${item.status === 'inferred' ? 'AI-Inferred' : 'Unclear'})`,
+        detail: `To be confirmed — ${item.description}`,
+        source: 'To be confirmed',
+      });
+    }
+  });
 
   // 3. Functional Requirements (FR-001, FR-002...)
   const functionalRequirements: FunctionalRequirementItem[] = [];
@@ -288,18 +362,40 @@ export function compileGeneratedProjectBrief(
     });
   }
 
-  // Add unconfirmed high-priority missing items clearly marked Needs Clarification
-  if (!authQA.text && analysis.missingInformation.some((m) => m.id === 'missing-auth')) {
+  // Add unconfirmed high-priority missing, unclear, or inferred items clearly labelled "To be confirmed"
+  if (!authQA.text && unansweredMissing.some((m) => m.id === 'missing-auth')) {
     functionalRequirements.push({
       id: 'fr-auth-pending',
       code: nextFrCode(),
       name: 'User Authentication Flow',
       description:
-        'Authentication method has not yet been confirmed by the client.',
+        'To be confirmed — authentication method has not yet been confirmed by the client.',
       priority: 'High',
-      status: 'Needs Clarification',
+      status: 'To be confirmed',
     });
   }
+
+  unansweredUnclear.forEach((u, idx) => {
+    functionalRequirements.push({
+      id: `fr-unclear-${idx + 1}`,
+      code: nextFrCode(),
+      name: `${u.vagueTerm} Acceptance Criteria`,
+      description: `To be confirmed — clarify "${u.originalStatement}" (${u.suggestedClarification}).`,
+      priority: 'Medium',
+      status: 'To be confirmed',
+    });
+  });
+
+  unconfirmedExtractedReqs.forEach((item, idx) => {
+    functionalRequirements.push({
+      id: `fr-inferred-${idx + 1}`,
+      code: nextFrCode(),
+      name: item.title,
+      description: `To be confirmed — ${item.description}`,
+      priority: 'Medium',
+      status: 'To be confirmed',
+    });
+  });
 
   // 4. Non-Functional Requirements (no invented technical commitments)
   const hasResponsiveCue = /\b(mobile-friendly|responsive|ios|android|web)\b/i.test(
@@ -317,8 +413,8 @@ export function compileGeneratedProjectBrief(
         ? `Real-time live updates required: ${realtimeQA.text}. Explicit latency SLA not specified.`
         : hasExplicitPerfCue
           ? `Mentioned in brief: ${extractMatchingPhrases(combinedBriefText, /[^.!?]*\b(\d+\s*ms|sla|uptime|offline)[^.!?]*/i) ?? 'Performance targets noted'}.`
-          : 'Needs clarification — no explicit latency or page-load threshold provided.',
-      status: realtimeQA.text || hasExplicitPerfCue ? 'Confirmed' : 'Needs clarification',
+          : 'To be confirmed — no explicit latency or page-load threshold provided.',
+      status: realtimeQA.text || hasExplicitPerfCue ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'nfr-security',
@@ -326,17 +422,17 @@ export function compileGeneratedProjectBrief(
       specification: securityQA.text
         ? `Confirmed security controls: ${securityQA.text}.`
         : /\b(gdpr|hipaa|pci|encrypt|2fa|mfa)\b/i.test(combinedBriefText)
-          ? 'Security/compliance terms mentioned in brief; detailed controls should be verified.'
-          : 'Needs clarification — data protection and security controls not yet confirmed.',
-      status: securityQA.text ? 'Confirmed' : 'Needs clarification',
+          ? 'To be confirmed — security/compliance terms mentioned in brief; detailed controls need confirmation.'
+          : 'To be confirmed — data protection and security controls not yet confirmed.',
+      status: securityQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'nfr-scalability',
       category: 'Scalability',
       specification: scaleQA.text
         ? `Target initial scale: ${scaleQA.text}.`
-        : 'Not specified — expected monthly active users and peak concurrency not defined.',
-      status: scaleQA.text ? 'Confirmed' : 'Not specified',
+        : 'To be confirmed — expected monthly active users and peak concurrency not defined.',
+      status: scaleQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'nfr-usability',
@@ -346,27 +442,27 @@ export function compileGeneratedProjectBrief(
           ? [uxQA.text, brandQA.text].filter(Boolean).join(' · ')
           : hasResponsiveCue
             ? 'Responsive / mobile-friendly usability requested; exact accessibility level (e.g. WCAG AA) not specified.'
-            : 'Not specified — accessibility and onboarding standards not defined.',
-      status: uxQA.text || brandQA.text ? 'Confirmed' : 'Not specified',
+            : 'To be confirmed — accessibility and onboarding standards not defined.',
+      status: uxQA.text || brandQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'nfr-reliability',
       category: 'Reliability',
       specification: /\b(uptime|backup|recovery|sla)\b/i.test(combinedBriefText)
-        ? 'Reliability or backup concepts referenced in brief; exact uptime SLA not confirmed.'
-        : 'Not specified — uptime SLA, backup frequency, and disaster recovery expectations not provided.',
-      status: 'Not specified',
+        ? 'To be confirmed — reliability or backup concepts referenced in brief; exact uptime SLA not confirmed.'
+        : 'To be confirmed — uptime SLA, backup frequency, and disaster recovery expectations not provided.',
+      status: 'To be confirmed',
     },
     {
       id: 'nfr-compatibility',
       category: 'Compatibility',
       specification:
         brief.category === 'Mobile Application'
-          ? 'Mobile application target noted; confirm specific iOS/Android OS version minimums.'
+          ? 'To be confirmed — mobile application target noted; confirm specific iOS/Android OS version minimums.'
           : hasResponsiveCue
             ? 'Modern desktop and mobile web browsers implied by brief context.'
-            : 'Not specified — supported browsers, OS versions, and screen breakpoints not listed.',
-      status: hasResponsiveCue ? 'Confirmed' : 'Not specified',
+            : 'To be confirmed — supported browsers, OS versions, and screen breakpoints not listed.',
+      status: hasResponsiveCue ? 'Confirmed' : 'To be confirmed',
     },
   ];
 
@@ -399,8 +495,8 @@ export function compileGeneratedProjectBrief(
       id: 'role-unspecified',
       role: 'User Roles',
       responsibilities: `Primary audience identified as: ${brief.targetAudience}`,
-      permissions: 'Not specified — clarify distinct user roles and admin permissions.',
-      status: 'Not specified',
+      permissions: 'To be confirmed — clarify distinct user roles and admin permissions.',
+      status: 'To be confirmed',
     });
   }
 
@@ -427,8 +523,8 @@ export function compileGeneratedProjectBrief(
       area: 'Preferred Technology Stack',
       value: stackMention
         ? stackMention.trim()
-        : 'Not specified in brief inputs.',
-      status: stackMention ? 'Confirmed' : 'Not specified',
+        : 'To be confirmed — not specified in brief inputs.',
+      status: stackMention ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'tech-auth',
@@ -436,9 +532,9 @@ export function compileGeneratedProjectBrief(
       value: authQA.text
         ? authQA.text
         : /\b(sso|oauth|login|auth)\b/i.test(combinedBriefText)
-          ? 'Authentication mentioned in brief; exact provider flow needs confirmation.'
-          : 'Not specified.',
-      status: authQA.text ? 'Confirmed' : 'Not specified',
+          ? 'To be confirmed — authentication mentioned in brief; exact provider flow needs confirmation.'
+          : 'To be confirmed.',
+      status: authQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'tech-db',
@@ -446,15 +542,15 @@ export function compileGeneratedProjectBrief(
       value: storageQA.text
         ? storageQA.text
         : /\b(postgres|mongo|sql|database|storage)\b/i.test(combinedBriefText)
-          ? 'Data storage referenced in brief; exact schema and retention rules not specified.'
-          : 'Not specified.',
-      status: storageQA.text ? 'Confirmed' : 'Not specified',
+          ? 'To be confirmed — data storage referenced in brief; exact schema and retention rules not specified.'
+          : 'To be confirmed.',
+      status: storageQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'tech-integrations',
       area: 'Integrations',
-      value: integrationsQA.text ? integrationsQA.text : 'Not specified.',
-      status: integrationsQA.text ? 'Confirmed' : 'Not specified',
+      value: integrationsQA.text ? integrationsQA.text : 'To be confirmed.',
+      status: integrationsQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'tech-hosting',
@@ -468,17 +564,17 @@ export function compileGeneratedProjectBrief(
               combinedBriefText,
               /[^.!?]*\b(aws|gcp|azure|vercel|docker|app store|play store)[^.!?]*/i,
             )?.trim() ?? 'Hosting referenced in brief.'
-          : 'Not specified.',
-      status: deploymentQA.text ? 'Confirmed' : 'Not specified',
+          : 'To be confirmed.',
+      status: deploymentQA.text ? 'Confirmed' : 'To be confirmed',
     },
     {
       id: 'tech-third-party',
       area: 'Third-Party Services',
       value:
         [paymentsQA.text, integrationsQA.text].filter(Boolean).join(' · ') ||
-        'Not specified.',
+        'To be confirmed.',
       status:
-        paymentsQA.text || integrationsQA.text ? 'Confirmed' : 'Not specified',
+        paymentsQA.text || integrationsQA.text ? 'Confirmed' : 'To be confirmed',
     },
   ];
 
@@ -492,20 +588,18 @@ export function compileGeneratedProjectBrief(
     : ['No explicit milestone dates provided by client.'];
 
   // 9. Risks and Open Questions
-  const unresolvedRequirements = analysis.missingInformation
-    .filter((m) => {
-      if (m.id === 'missing-roles' && rolesQA.text) return false;
-      if (m.id === 'missing-auth' && authQA.text) return false;
-      if (m.id === 'missing-payments' && paymentsQA.text) return false;
-      if (m.id === 'missing-security' && securityQA.text) return false;
-      if (m.id === 'missing-storage' && storageQA.text) return false;
-      if (m.id === 'missing-integrations' && integrationsQA.text) return false;
-      if (m.id === 'missing-deployment' && deploymentQA.text) return false;
-      return true;
-    })
-    .map((m) => `${m.title} (${m.priority} Priority)`);
+  const unresolvedRequirements = [
+    ...unansweredMissing.map(
+      (m) => `${m.title} (${m.priority} Priority) — To be confirmed`,
+    ),
+    ...unansweredUnclear.map(
+      (u) => `${u.vagueTerm}: "${u.originalStatement}" — To be confirmed`,
+    ),
+  ];
 
-  const remainingQuestions = unansweredQuestions.map((q) => q.title);
+  const remainingQuestions = unansweredQuestions.map(
+    (q) => `${q.title} (To be confirmed)`,
+  );
 
   const assumptions = analysis.unclearRequirements.map(
     (u) => `"${u.vagueTerm}" in brief — ${u.suggestedClarification}`,
@@ -575,7 +669,9 @@ export function compileGeneratedProjectBrief(
     audienceConfirmQA.text ||
     (extraction?.targetAudience.status === 'confirmed'
       ? extraction.targetAudience.value
-      : brief.targetAudience);
+      : extraction?.targetAudience.status === 'inferred'
+        ? `${extraction.targetAudience.value} (AI-inferred — To be confirmed)`
+        : brief.targetAudience);
 
   const overviewTimeline =
     deliveryDateQA.text &&

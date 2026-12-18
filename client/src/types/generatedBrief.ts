@@ -20,7 +20,7 @@ export interface FunctionalRequirementItem {
   name: string;
   description: string;
   priority: PriorityLevel;
-  status: 'Confirmed' | 'Needs Clarification';
+  status: 'Confirmed' | 'To be confirmed' | 'Needs Clarification';
 }
 
 export type NonFunctionalCategory =
@@ -35,7 +35,7 @@ export interface NonFunctionalRequirementItem {
   id: string;
   category: NonFunctionalCategory;
   specification: string;
-  status: 'Confirmed' | 'Needs clarification' | 'Not specified';
+  status: 'Confirmed' | 'To be confirmed' | 'Needs clarification' | 'Not specified';
 }
 
 export interface UserRoleEntry {
@@ -43,7 +43,7 @@ export interface UserRoleEntry {
   role: string;
   responsibilities: string;
   permissions: string;
-  status: 'Confirmed' | 'Not specified';
+  status: 'Confirmed' | 'To be confirmed' | 'Not specified';
 }
 
 export interface ProjectFeatureChecklistItem {
@@ -66,7 +66,7 @@ export interface TechnicalRequirementEntry {
   id: string;
   area: TechnicalArea;
   value: string;
-  status: 'Confirmed' | 'Not specified';
+  status: 'Confirmed' | 'To be confirmed' | 'Not specified';
 }
 
 export type DeliverablePhase =

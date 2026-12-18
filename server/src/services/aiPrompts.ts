@@ -17,7 +17,9 @@ CRITICAL RULES:
 - If the client did NOT mention budget, technologies, integrations, design preferences, security/performance, or constraints, set status to "missing" and value to "Not specified".
 - If target audience or objectives are only implied (not explicitly stated), set status to "inferred".
 - If the client used vague language (e.g., "modern", "fast", "user-friendly", "easy to use", "scalable"), set status to "unclear" and include the exact sourceQuote.
-- For every extracted item supported by the message, include the exact supporting "sourceQuote" substring from the original message.
+- For every item whose status is "confirmed", "inferred", or "unclear", "sourceQuote" MUST be an exact, verbatim character-for-character substring copied directly from RAW CLIENT MESSAGE (never paraphrase, rewrite, or invent a quote).
+- If no exact verbatim substring in RAW CLIENT MESSAGE supports a requirement or field, omit "sourceQuote" (or set it to null). Never fabricate a quote.
+- For "missing" items, omit "sourceQuote" completely.
 - Allowed "status" values ONLY: "confirmed", "inferred", "unclear", "missing".
 - Allowed "confidence" values ONLY: "High", "Medium", "Low".
 - For overview.projectCategory.value use one of: "Web Application", "Mobile Application", "AI / Machine Learning", "E-commerce", "SaaS Platform", "Other".
@@ -62,7 +64,7 @@ Analyze the following submitted project request and return STRICT JSON ONLY matc
 CRITICAL RULES:
 - Never invent unstated requirements, budgets, deadlines, or technologies.
 - If important technical/domain details are missing (e.g. auth, user roles, payments when relevant, storage, security, integrations, performance, deployment), list them in missingInformation with whyItMatters and priority ("High" | "Medium" | "Low").
-- Identify subjective/vague phrases actually present in the user text in unclearRequirements with originalStatement, whyItIsUnclear, and suggestedClarification.
+- For every item in confirmedRequirements and unclearRequirements, include "sourceQuote" copied verbatim as an exact substring from SUBMITTED PROJECT DATA (never paraphrase or invent a quote; omit "sourceQuote" if no exact substring exists).
 - Identify realistic risks in potentialRisks tied strictly to the gaps/ambiguities found.
 - List importantAssumptions (implicit assumptions that should be verified) and descriptionSuggestions (concrete ways to strengthen the project description).
 - Compute completenessScore as an integer 0-100 reflecting how complete and unambiguous the submission is.
@@ -87,13 +89,13 @@ OUTPUT JSON SHAPE:
 {
   "completenessScore": number (0-100),
   "confirmedRequirements": [
-    { "id": "conf-1", "title": "...", "description": "...", "source": "Project Description | Target Audience | Main Objectives | Expected Features | Project Timeline | Additional Information" }
+    { "id": "conf-1", "title": "...", "description": "...", "source": "Project Description | Target Audience | Main Objectives | Expected Features | Project Timeline | Additional Information", "sourceQuote": "exact verbatim substring from input" }
   ],
   "missingInformation": [
     { "id": "missing-1", "area": "...", "title": "...", "whyItMatters": "...", "priority": "High" | "Medium" | "Low" }
   ],
   "unclearRequirements": [
-    { "id": "unclear-1", "vagueTerm": "...", "originalStatement": "...", "whyItIsUnclear": "...", "suggestedClarification": "..." }
+    { "id": "unclear-1", "vagueTerm": "...", "originalStatement": "...", "whyItIsUnclear": "...", "suggestedClarification": "...", "sourceQuote": "exact verbatim substring from input" }
   ],
   "potentialRisks": [
     { "id": "risk-1", "title": "...", "description": "...", "level": "High" | "Medium" | "Low", "relatedTo": "..." }
@@ -172,7 +174,9 @@ Return STRICT JSON ONLY matching the exact schema below.
 
 CRITICAL RULES:
 - NEVER fabricate user answers, technologies, deadlines, budgets, or requirements not present in the input.
-- If a non-functional requirement or technical requirement was NOT confirmed in the brief or Q&A, mark its status as "Not specified" or "Needs clarification" and explicitly state that it is not specified.
+- NEVER convert AI-inferred items or unanswered clarification requirements into "Confirmed". Keep every unanswered Missing requirement, Unclear requirement, or unconfirmed Inferred requirement explicitly labelled "To be confirmed".
+- Unanswered missingInformation and unclearRequirements items MUST be included in outOfScope (with "source": "To be confirmed" and detail prefixed "To be confirmed — ...") and in risksAndOpenQuestions.unresolvedRequirements.
+- Any functionalRequirement, nonFunctionalRequirement, userRole, or technicalRequirement that is unconfirmed or depends on an unanswered Missing or Unclear requirement MUST use "status": "To be confirmed".
 - Clearly distinguish confirmed client requirements from suggested deliverables using "origin": "Confirmed Requirement" | "Suggested Deliverable".
 - Allowed nonFunctionalRequirements "category" values ONLY: "Performance", "Security", "Scalability", "Usability", "Reliability", "Compatibility" (include all 6 categories).
 - Allowed technicalRequirements "area" values ONLY: "Preferred Technology Stack", "Integrations", "Database Requirements", "Authentication", "Hosting & Deployment", "Third-Party Services" (include all 6 areas).
@@ -193,15 +197,15 @@ ${JSON.stringify(
 OUTPUT JSON SHAPE:
 {
   "inScope": [{ "id": "in-1", "title": "...", "detail": "...", "source": "Initial Brief | Clarification Answer" }],
-  "outOfScope": [{ "id": "out-1", "title": "...", "detail": "...", "source": "Skipped Clarification | Unanswered Question | Unconfirmed Requirement" }],
-  "functionalRequirements": [{ "id": "fr-1", "code": "FR-001", "name": "...", "description": "...", "priority": "High" | "Medium" | "Low", "status": "Confirmed" | "Needs Clarification" }],
-  "nonFunctionalRequirements": [{ "id": "nfr-1", "category": "Performance", "specification": "...", "status": "Confirmed" | "Needs clarification" | "Not specified" }],
+  "outOfScope": [{ "id": "out-1", "title": "...", "detail": "To be confirmed — ...", "source": "To be confirmed" }],
+  "functionalRequirements": [{ "id": "fr-1", "code": "FR-001", "name": "...", "description": "...", "priority": "High" | "Medium" | "Low", "status": "Confirmed" | "To be confirmed" }],
+  "nonFunctionalRequirements": [{ "id": "nfr-1", "category": "Performance", "specification": "...", "status": "Confirmed" | "To be confirmed" }],
   "userRoles": {
     "targetAudience": "${input.brief.targetAudience}",
-    "roles": [{ "id": "role-1", "role": "...", "responsibilities": "...", "permissions": "...", "status": "Confirmed" | "Not specified" }]
+    "roles": [{ "id": "role-1", "role": "...", "responsibilities": "...", "permissions": "...", "status": "Confirmed" | "To be confirmed" }]
   },
   "features": [{ "id": "feat-1", "name": "...", "description": "...", "priority": "High" | "Medium" | "Low", "completed": false }],
-  "technicalRequirements": [{ "id": "tech-1", "area": "Preferred Technology Stack", "value": "...", "status": "Confirmed" | "Not specified" }],
+  "technicalRequirements": [{ "id": "tech-1", "area": "Preferred Technology Stack", "value": "...", "status": "Confirmed" | "To be confirmed" }],
   "timelineSection": {
     "expectedDuration": "${input.brief.timeline}",
     "milestones": ["..."],

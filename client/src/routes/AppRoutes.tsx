@@ -3,6 +3,7 @@ import { RedirectIfAuthenticated, ProtectedRoute } from '@/components/auth';
 import { AppShell } from '@/components/layout/AppShell';
 import { AnalysisPage } from '@/pages/AnalysisPage';
 import { BriefPage } from '@/pages/BriefPage';
+import { ClientPortalPage } from '@/pages/ClientPortalPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { DeliverablesPage } from '@/pages/DeliverablesPage';
 import { HelpSupportPage } from '@/pages/HelpSupportPage';
@@ -19,6 +20,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/portal/:token" element={<ClientPortalPage />} />
       <Route
         path="/login"
         element={

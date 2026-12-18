@@ -7,6 +7,7 @@ import { z } from 'zod';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const serverEnvPath = path.resolve(currentDir, '../../.env');
 const rootEnvPath = path.resolve(currentDir, '../../../.env');
+const clientEnvPath = path.resolve(currentDir, '../../../client/.env');
 
 function parseEnvFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -17,13 +18,27 @@ function parseEnvFile(filePath: string): Record<string, string> {
   }
 }
 
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Loads server/.env and falls back to root .env without allowing empty values
  * (such as `GEMINI_API_KEY=` from a template copy) to shadow non-empty entries.
+ * In monorepo local dev, non-secret Supabase public URL/publishable key may also
+ * be hydrated from client/.env when not explicitly set in server/.env.
  */
 function hydrateEnvFiles() {
   const serverVars = parseEnvFile(serverEnvPath);
   const rootVars = parseEnvFile(rootEnvPath);
+  const clientVars = parseEnvFile(clientEnvPath);
   const allKeys = new Set([
     ...Object.keys(rootVars),
     ...Object.keys(serverVars),
@@ -44,6 +59,17 @@ function hydrateEnvFiles() {
       process.env[key] = fromRoot;
     }
   }
+
+  if (!process.env.SUPABASE_URL?.trim() && clientVars.VITE_SUPABASE_URL?.trim()) {
+    process.env.SUPABASE_URL = clientVars.VITE_SUPABASE_URL.trim();
+  }
+  if (
+    !process.env.SUPABASE_PUBLISHABLE_KEY?.trim() &&
+    clientVars.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+  ) {
+    process.env.SUPABASE_PUBLISHABLE_KEY =
+      clientVars.VITE_SUPABASE_PUBLISHABLE_KEY.trim();
+  }
 }
 
 hydrateEnvFiles();
@@ -54,6 +80,9 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   AI_TIMEOUT_MS: z.coerce.number().int().min(2000).max(120000).default(25000),
+  SUPABASE_URL: z.string().optional().default(''),
+  SUPABASE_PUBLISHABLE_KEY: z.string().optional().default(''),
+  PORTAL_TOKEN_PEPPER: z.string().optional().default(''),
 });
 
 export interface ServerEnv {
@@ -63,6 +92,10 @@ export interface ServerEnv {
   geminiModel: string;
   aiTimeoutMs: number;
   isGeminiConfigured: boolean;
+  supabaseUrl: string;
+  supabasePublishableKey: string;
+  isSupabaseConfigured: boolean;
+  portalTokenPepper: string;
 }
 
 export function loadEnv(): ServerEnv {
@@ -71,6 +104,14 @@ export function loadEnv(): ServerEnv {
   const isGeminiConfigured =
     cleanKey.length > 0 && cleanKey !== 'your_api_key_here';
 
+  const supabaseUrl = normalizeSupabaseUrl(parsed.SUPABASE_URL);
+  const cleanSupabasePubKey = parsed.SUPABASE_PUBLISHABLE_KEY.trim();
+  const safePublishableKey = /^sb_secret_/i.test(cleanSupabasePubKey)
+    ? ''
+    : cleanSupabasePubKey;
+  const isSupabaseConfigured =
+    supabaseUrl.length > 0 && safePublishableKey.length > 0;
+
   return {
     port: parsed.PORT,
     clientOrigin: parsed.CLIENT_ORIGIN,
@@ -78,6 +119,10 @@ export function loadEnv(): ServerEnv {
     geminiModel: parsed.GEMINI_MODEL,
     aiTimeoutMs: parsed.AI_TIMEOUT_MS,
     isGeminiConfigured,
+    supabaseUrl,
+    supabasePublishableKey: safePublishableKey,
+    isSupabaseConfigured,
+    portalTokenPepper: parsed.PORTAL_TOKEN_PEPPER.trim(),
   };
 }
 

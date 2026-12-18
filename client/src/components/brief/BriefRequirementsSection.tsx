@@ -113,7 +113,8 @@ export function BriefRequirementsSection({
                       variant={
                         item.status === 'Confirmed'
                           ? 'success'
-                          : item.status === 'Needs clarification'
+                          : item.status === 'To be confirmed' ||
+                              item.status === 'Needs clarification'
                             ? 'warning'
                             : 'neutral'
                       }

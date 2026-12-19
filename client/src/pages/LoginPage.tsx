@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   AuthLayout,
   GuestDemoButton,
+  JudgeDemoCredentialsCard,
   PasswordInput,
 } from '@/components/auth';
 import { Button } from '@/components/ui/button';
@@ -30,6 +31,7 @@ export function LoginPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [errors, setErrors] = useState<LoginErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isJudgeSubmitting, setIsJudgeSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -45,11 +47,17 @@ export function LoginPage() {
   const redirectTarget =
     fromState && fromState.startsWith('/app') ? fromState : '/app/dashboard';
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submitCredentials = async (
+    rawEmail: string,
+    rawPassword: string,
+    viaJudgeButton = false,
+  ) => {
     setAuthError(null);
 
-    const parsed = loginSchema.safeParse({ email, password });
+    const parsed = loginSchema.safeParse({
+      email: rawEmail,
+      password: rawPassword,
+    });
     if (!parsed.success) {
       const fieldErrors: LoginErrors = {};
       for (const issue of parsed.error.issues) {
@@ -64,11 +72,15 @@ export function LoginPage() {
 
     setErrors({});
     setIsSubmitting(true);
+    if (viaJudgeButton) {
+      setIsJudgeSubmitting(true);
+    }
     const result = await signInWithEmail({
       email: parsed.data.email,
       password: parsed.data.password,
     });
     setIsSubmitting(false);
+    setIsJudgeSubmitting(false);
 
     if (!result.ok) {
       setAuthError(result.error ?? 'Unable to sign in. Please try again.');
@@ -76,6 +88,17 @@ export function LoginPage() {
     }
 
     navigate(redirectTarget, { replace: true });
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await submitCredentials(email, password);
+  };
+
+  const handleJudgeLogin = async (judgeEmail: string, judgePassword: string) => {
+    setEmail(judgeEmail);
+    setPassword(judgePassword);
+    await submitCredentials(judgeEmail, judgePassword, true);
   };
 
   const handleResetPassword = async (event: FormEvent<HTMLFormElement>) => {
@@ -122,6 +145,12 @@ export function LoginPage() {
         subtitle="Continue turning unclear ideas into clear project briefs."
       >
         <div className="space-y-5">
+          <JudgeDemoCredentialsCard
+            onLoginAsJudge={handleJudgeLogin}
+            isLoggingIn={isJudgeSubmitting}
+            disabled={isSubmitting}
+          />
+
           <GuestDemoButton />
 
           <div className="relative flex items-center py-1">
@@ -199,7 +228,8 @@ export function LoginPage() {
               type="submit"
               className="w-full"
               size="lg"
-              isLoading={isSubmitting}
+              isLoading={isSubmitting && !isJudgeSubmitting}
+              disabled={isSubmitting}
             >
               Sign In
             </Button>

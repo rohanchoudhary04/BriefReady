@@ -61,7 +61,7 @@ export function PublicHeader() {
             <Link to="/login">Log In</Link>
           </Button>
           <Button asChild size="sm">
-            <Link to="/signup">Get Started</Link>
+            <Link to="/login">Get Started</Link>
           </Button>
         </div>
 
@@ -104,7 +104,7 @@ export function PublicHeader() {
               </Link>
             </Button>
             <Button asChild className="w-full">
-              <Link to="/signup" onClick={() => setMobileMenuOpen(false)}>
+              <Link to="/login" onClick={() => setMobileMenuOpen(false)}>
                 Get Started
               </Link>
             </Button>
